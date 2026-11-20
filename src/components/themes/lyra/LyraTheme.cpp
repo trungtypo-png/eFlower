@@ -404,10 +404,7 @@ void LyraTheme::drawList(const GfxRenderer& renderer, Rect rect, int itemCount, 
 
 void LyraTheme::drawButtonHints(GfxRenderer& renderer, const char* btn1, const char* btn2, const char* btn3,
                                 const char* btn4) const {
-#if FREEINK_DEVICE_METALIO_EINK4_PLUS
-  drawMetalioKeyHints(renderer, btn1, btn2, btn3, btn4);
-  return;
-#endif
+  if (UITheme::getInstance().getMetrics().buttonHintsHeight == 0) return;
   const GfxRenderer::Orientation orig_orientation = renderer.getOrientation();
   // Inverted draws the strip inverted too, so the labels are the right way up for the reader —
   // see BaseTheme::drawButtonHints for why that works and why landscape is a separate problem.
