@@ -5,12 +5,49 @@
 Custom [Witch(hunt) Reader](https://github.com/jpirnay/witchhunt-reader) e-reader firmware tailored for the **Metalio E-Ink4 Plus** (ESP32-S31, 4.7" 684×1216 parallel EPDiy display, 16 MB PSRAM, FT6336U touch, SC7A20H accelerometer, haptic motor, dual-tone frontlight), based on [crosspoint-reader](https://github.com/crosspoint-reader/crosspoint-reader).
 
 ### Metalio E-Ink4 Plus Enhancements
-- **Publisher Styling & Drop Cap (`TAG_PageDropCap`)**: Direct glyph-scaled drop caps with greedy text-wrapping, full CSS sibling combinators (`+` / `~`, e.g. `h1 + p`, `.firstpara`, `::first-letter`), OpenType shaping, RTL and vertical CJK layouts.
-- **Flower Home Theme**: Dark high-contrast Reading Hero Card with cover, progress bar & `Resume` pill, `Today | Streak | WPM` stats strip, balanced 3-column `Recent Books` grid, and 5 icon-only bottom navigation buttons (`Library`, `Reading Stats`, `File Transfer`, `Weather`, `Settings`).
-- **Single-Pass GC16 Anti-Aliasing (`EpdiyDriver`)**: Composes text + anti-aliasing gray planes into a single GC16 waveform (supports Light & Dark mode), eliminating the double-refresh flash on book load and page turns.
-- **Calibrated Auto-Rotate (`SC7A20H`)**: Hardware-verified 180° mount correction (`imuFlipX`, `imuFlipY`) in `BoardConfig.h` and `Imu.cpp`.
-- **Haptic & Hardware Controls**: Unified I2C bus locking for reliable haptic feedback on touch and physical page-turn keys (`Volume Up` / `Volume Down`), accurate Metalio 4 Plus button overview, and tap-to-exit controls screen.
-- **Self-Contained `freeink-sdk`**: Vendored directly into this repository with all Metalio E-Ink4 Plus SDK patches included — clone and build directly with `pio run -e metalio_eink4_plus`.
+- **Flower Home Theme (`Settings → Theme → Flower`)**:
+  - Dark high-contrast **Reading Hero Card** with book cover, title, author, reading progress bar (`%`), and clean white `Resume` pill.
+  - **Reading Stats Strip** (`Today | Streak | WPM`) directly below the hero card.
+  - Balanced 3-column **Recent Books** grid with edge-to-edge covers (exact thumbnail aspect ratio, no bottom white gap) and pagination dots.
+  - **5 icon-only bottom navigation buttons** (`Library`, `Reading Stats`, `File Transfer`, `Weather`, `Settings`) with larger crisp `44×44` icons.
+- **Publisher Styling & Drop Cap (`TAG_PageDropCap`)**:
+  - Direct glyph-scaled drop caps with greedy text-wrapping around the drop cap.
+  - Full CSS sibling combinators (`+` and `~`, including `h1 + p`, `.firstpara`, `::first-letter`) common in Vietnamese EPUBs.
+  - Full OpenType shaping, RTL, and vertical CJK layouts.
+- **Single-Pass GC16 Anti-Aliasing (`EpdiyDriver`)**:
+  - Composes B/W text + grayscale anti-aliasing planes into **one single GC16 waveform** (supports both Light & Dark mode), eliminating the double-refresh flash on book load and page turns.
+- **Calibrated Auto-Rotate (`SC7A20H`)**:
+  - Hardware-verified 180° accelerometer mount correction (`imuFlipX`, `imuFlipY`) in `BoardConfig.h` and `Imu.cpp` so all 4 orientations rotate accurately.
+- **Haptic Feedback & Hardware Controls**:
+  - Unified I2C bus locking (`HalI2cBus` ↔ `freeink::I2cBusLock`) for reliable haptic vibration on touch and physical page-turn keys (`Volume Up` / `Volume Down`).
+  - Accurate `Button Actions Overview` for Metalio 4 Plus (with tap-to-exit and `Remap Front Buttons` hidden).
+- **Self-Contained `freeink-sdk`**:
+  - Vendored directly into this repository with all Metalio E-Ink4 Plus SDK patches included — clone and build directly with `pio run -e metalio_eink4_plus`.
+
+### Touch Gestures & Controls (Metalio E-Ink4 Plus)
+
+| Thao tác / Gesture | Chức năng mặc định / Default Action |
+| --- | --- |
+| **Vuốt Trái / Phải** (Swipe Left / Right) | Lật trang tới / lùi (Next / Previous page) |
+| **Vuốt ngang ở 1/3 mép Trái / Phải** (Outward swipe in Left / Right zone) | Nhảy lùi / tới **10 trang** (Back / Forward 10 pages) |
+| **Vuốt Lên / Xuống mép Trái** (Swipe Up / Down on Left edge) | Tăng / Giảm **độ sáng đèn nền** (Brightness + / −) |
+| **Vuốt Lên / Xuống mép Phải** (Swipe Up / Down on Right edge) | Tăng / Giảm **độ ấm đèn nền** (Warmth Warmer / Cooler) |
+| **Vuốt từ mép Trên xuống** (Top-edge swipe down) | Mở bảng điều khiển đèn nền nhanh (Frontlight Panel) |
+| **Chạm vùng giữa màn hình** (Tap Centre) | Mở thanh menu đọc sách (Reader Menu) |
+| **Chạm mép Trái / Phải** (Tap Left / Right) | Lật trang lùi / tới (tùy chế độ Touch Reading Controls) |
+| **Nhấn giữ góc Trên-Trái** (Long tap Top-Left corner — mọi màn hình) | Bật / Tắt đèn nền (Toggle Frontlight) |
+| **Nhấn giữ mép Trái / Phải** (Long tap Left / Right) | Chuyển chương trước / chương sau (Prev / Next chapter) |
+| **Nhấn giữ giữa màn hình** (Long tap Centre) | Tra từ điển (Dictionary lookup) |
+| **Nhấn giữ mép Dưới** (Long tap Bottom) | Đánh dấu sao trang (Star / Bookmark page) |
+| **Chụm / Mở 2 ngón** (Pinch In / Out) | Giảm / Tăng cỡ chữ (Font size − / +) |
+| **Xoay 2 ngón** (Two-finger rotate CW / CCW) | Xoay hướng màn hình (Cycle orientation) |
+| **Phím cứng cạnh phải (`Volume Up` / `Volume Down`)** | Lật trang trước / sau (có phản hồi rung haptic) |
+| **Phím viền dưới (`Left` / `Right`)** | Lật trang / di chuyển danh sách |
+| **Phím `Menu` (viền dưới trái)** | Quay lại (`Back`), nhấn giữ để về `Home` |
+| **Phím `AI` (cạnh phải trên)** | Xác nhận (`Confirm`) |
+| **Phím `Power`** | Nhấn ngắn về `Home`, nhấn đúp bật/tắt đèn, nhấn giữ để ngủ (`Sleep`) |
+
+*(Mọi cử chỉ và phím cứng có thể tùy chỉnh thêm trong **Settings → Controls**.)*
 
 ### Build & Flash (Metalio E-Ink4 Plus)
 ```bash
