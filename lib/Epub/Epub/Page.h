@@ -35,6 +35,7 @@ enum PageElementTag : uint8_t {
   TAG_PageTable = 3,
   TAG_PageHR = 4,
   TAG_PageBox = 5,
+  TAG_PageDropCap = 6,
 };
 
 // represents something that has been added to a page
@@ -100,6 +101,31 @@ class PageHR final : public PageElement {
   bool serialize(serialization::BufferedFileWriter& out) override;
   PageElementTag getTag() const override { return TAG_PageHR; }
   static std::unique_ptr<PageHR> deserialize(serialization::BufferedFileReader& in);
+};
+
+// An initial letter spanning several lines, drawn scaled up from a font's glyph.
+class PageDropCap final : public PageElement {
+ public:
+  static constexpr size_t MAX_TEXT_BYTES = 16;  // leading punctuation plus the letter (UTF-8)
+
+ private:
+  int32_t fontId;
+  uint16_t scale256;
+  EpdFontFamily::Style style;
+  char text[MAX_TEXT_BYTES + 1] = {};
+
+ public:
+  PageDropCap(int32_t fontId, uint16_t scale256, EpdFontFamily::Style style, const char* utf8, int16_t xPos,
+              int16_t yPos);
+  const char* getText() const { return text; }
+  int32_t getFontId() const { return fontId; }
+  uint16_t getScale256() const { return scale256; }
+  float getScale() const { return static_cast<float>(scale256) / 256.0f; }
+  EpdFontFamily::Style getStyle() const { return style; }
+  void render(GfxRenderer& renderer, int fontId, int xOffset, int yOffset) override;
+  bool serialize(serialization::BufferedFileWriter& out) override;
+  PageElementTag getTag() const override { return TAG_PageDropCap; }
+  static std::unique_ptr<PageDropCap> deserialize(serialization::BufferedFileReader& in);
 };
 
 // What a page's pictures came to on the gray canvas (Page::renderImagesGray8).

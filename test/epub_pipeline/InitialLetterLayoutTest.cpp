@@ -79,6 +79,11 @@ struct InitialLetterFixture : testing::Test {
       const auto page = section.loadPageFromSectionFile();
       if (!page) break;
       for (const auto& el : page->elements) {
+        if (el->getTag() == TAG_PageDropCap) {
+          const auto& dc = static_cast<const PageDropCap&>(*el);
+          lines.push_back({dc.yPos + p * 1000, dc.xPos, dc.getScale(), dc.getText()});
+          continue;
+        }
         if (el->getTag() != TAG_PageLine) continue;
         const TextBlock& block = *static_cast<const PageLine&>(*el).getBlock();
         std::string text;

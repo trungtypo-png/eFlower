@@ -1090,6 +1090,11 @@ CssParser::Ancestry ChapterHtmlSlimParser::cssAncestry(const std::string& tagNam
   if (depth >= 0 && static_cast<size_t>(depth) <= kMaxCssAncestors) {
     ancestry.masks = cssAncestorMasks_;
     ancestry.depth = static_cast<size_t>(depth);
+    if (static_cast<size_t>(depth) < kMaxCssAncestors) {
+      ancestry.prevSiblings = cssSiblingHistory_[depth].recent;
+      ancestry.prevSiblingCount = cssSiblingHistory_[depth].recentCount;
+      ancestry.allPrevSiblingsMask = cssSiblingHistory_[depth].any;
+    }
   }
   return ancestry;
 }
@@ -1512,7 +1517,7 @@ bool ChapterHtmlSlimParser::splitLongBlock() {
   // A long paragraph (>96 words) beside a tall float lays out here, bypassing
   // makePages(). Inject the active float so it keeps wrapping in this mid-block
   // flush too — otherwise its first chunk renders full-width over the image.
-  const bool splitIsOriginating = static_cast<bool>(deferredPageImage_) || static_cast<bool>(deferredDropCapLine_);
+  const bool splitIsOriginating = static_cast<bool>(deferredPageImage_) || static_cast<bool>(deferredDropCap_);
   if (!splitIsOriginating && activeFloatBottom_ > 0 && currentPageNextY < activeFloatBottom_ &&
       splitBlockStyle.floatZoneCount == 0) {
     auto& z = splitBlockStyle.floatZones[splitBlockStyle.floatZoneCount++];
@@ -1822,7 +1827,7 @@ void ChapterHtmlSlimParser::emitPage() {
   // before it goes -- and the deferred yPos update is moot on a fresh page anyway (a drop
   // cap stays on the emitted page).
   deferredPageImage_ = nullptr;
-  deferredDropCapLine_ = nullptr;
+  deferredDropCap_ = nullptr;
   // A vertical page draws in the turned frame across the block extent its columns fill: the reader's viewport width,
   // which the swap made this parser's height.
   if (vertical_) {
@@ -2198,7 +2203,7 @@ bool ChapterHtmlSlimParser::keepTogetherBreak(const int lineHeight, const bool n
   const BlockStyle& style = currentTextBlock->getBlockStyle();
   // A float (image or drop cap) is placed with its paragraph's first line: those keep the
   // ordinary break.
-  if (style.floatZoneCount > 0 || deferredPageImage_ || deferredDropCapLine_) return false;
+  if (style.floatZoneCount > 0 || deferredPageImage_ || deferredDropCap_) return false;
   ParsedText::LinePlace place = currentTextBlock->linePlace();
   int y = currentPageNextY;
   int onPage = place.paragraphStart ? 0 : paragraphLinesOnPage_;
@@ -2365,7 +2370,7 @@ void ChapterHtmlSlimParser::attachPendingFloatImage(BlockStyle& bs) {
 }
 
 bool ChapterHtmlSlimParser::dropCapPositionAllows() const {
-  if (pendingDropCap_.active || deferredDropCapLine_) return false;
+  if (pendingDropCap_.active || deferredDropCap_) return false;
   if (currentTable || currentTableCell) return false;
   if (census_) return false;  // a cap is a line of its own; the census counts its letter as a word
   // A cap is placed by its horizontal ink metrics, which a column does not have: it stays in its line.
@@ -2562,41 +2567,28 @@ void ChapterHtmlSlimParser::finalizePendingDropCap() {
     if (!currentPage) return;  // no heap for the next page: emitPage stopped the build
   }
 
-  BlockStyle capBlockStyle;
-  capBlockStyle.headingFontId = capFontId;
-  capBlockStyle.fontSizeMultiplier = capScale;
-  capBlockStyle.fontResolved = true;
-  auto capBlock = makeUniqueNoThrow<TextBlock>(std::vector<std::string>{pendingDropCap_.text}, std::vector<int16_t>{0},
-                                               std::vector<EpdFontFamily::Style>{pendingDropCap_.style}, capBlockStyle,
-                                               std::vector<uint8_t>{});
-  if (!capBlock || !capBlock->valid()) {
-    LOG_DBG("EHP", "dropcap '%s': inline fallback (block alloc failed)", pendingDropCap_.text);
-    currentTextBlock->addWord(pendingDropCap_.text, pendingDropCap_.style, false, false,
-                              ParsedText::DEFAULT_WORD_SIZE_PCT, pendingDropCap_.visibleOffset);
-    nextWordContinues = true;
-    return;
-  }
-
+  const uint16_t scale256 = static_cast<uint16_t>(std::clamp(static_cast<int>(capScale * 256.0f + 0.5f), 1, 65535));
   const int16_t capX = currentTextBlock->getBlockStyle().leftInset();
   const int16_t top = static_cast<int16_t>(currentPageNextY);
   // The cap draws its baseline at yPos + capAsc*capScale; shifting yPos up by the scaled
   // internal leading (offset by the first line's own small leading) puts the cap's ink
   // top level with the first line's ink top. Provisional; re-based in addLineToPage.
   dropCapYAdjust_ = static_cast<int16_t>(bodyLeading - capLeadScaled + sinkShift);
-  auto capLine = makeUniqueNoThrow<PageLine>(std::move(capBlock), capX, static_cast<int16_t>(top + dropCapYAdjust_));
-  if (!capLine) {
-    LOG_DBG("EHP", "dropcap '%s': inline fallback (PageLine alloc failed)", pendingDropCap_.text);
+  auto capElement = makeUniqueNoThrow<PageDropCap>(capFontId, scale256, pendingDropCap_.style, pendingDropCap_.text,
+                                                   capX, static_cast<int16_t>(top + dropCapYAdjust_));
+  if (!capElement) {
+    LOG_DBG("EHP", "dropcap '%s': inline fallback (PageDropCap alloc failed)", pendingDropCap_.text);
     currentTextBlock->addWord(pendingDropCap_.text, pendingDropCap_.style, false, false,
                               ParsedText::DEFAULT_WORD_SIZE_PCT, pendingDropCap_.visibleOffset);
     nextWordContinues = true;
     return;
   }
-  // Borrowed, like deferredPageImage_ above: the page owns the line.
-  deferredDropCapLine_ = capLine.get();
+  // Borrowed, like deferredPageImage_ above: the page owns the drop cap.
+  deferredDropCap_ = capElement.get();
   // Placed at the span's close, after the captured letters were counted: the cap starts at its
   // first letter.
   noteElementOnPage(pendingDropCap_.visibleOffset);
-  currentPage->elements.push_back(std::move(capLine));
+  currentPage->elements.push_back(std::move(capElement));
 
   BlockStyle& bs = currentTextBlock->getBlockStyle();
   bs.paddingTop = static_cast<int16_t>(bs.paddingTop + raise);
@@ -2969,7 +2961,12 @@ void ChapterHtmlSlimParser::startElement(void* userData, const char* name, const
   if (self->cssParser) {
     // Descendant and child selectors: what this element matches is kept for its descendants.
     const CssParser::Ancestry ancestry = self->cssAncestry(name, classAttr, idAttr);
-    if (static_cast<size_t>(self->depth) < kMaxCssAncestors) self->cssAncestorMasks_[self->depth] = ancestry.self;
+    if (static_cast<size_t>(self->depth) < kMaxCssAncestors) {
+      self->cssAncestorMasks_[self->depth] = ancestry.self;
+      if (static_cast<size_t>(self->depth + 1) < kMaxCssAncestors) {
+        self->cssSiblingHistory_[self->depth + 1] = {};
+      }
+    }
     {
       // An element with an id is resolved but NOT cached. The key would have to carry the id --
       // the style can legitimately differ per id, that is what a #id selector is for -- and an id
@@ -4878,6 +4875,18 @@ void ChapterHtmlSlimParser::endElementBody(ChapterHtmlSlimParser* self, const ch
     self->partWordControlsOnly_ = false;
     self->currentTable->depth -= 1;
     self->depth -= 1;
+  if (self->cssParser && self->cssParser->hasComplexRules() && self->depth >= 0 &&
+      static_cast<size_t>(self->depth) < kMaxCssAncestors) {
+    auto& sh = self->cssSiblingHistory_[self->depth];
+    for (size_t k = ChapterHtmlSlimParser::SiblingHistory::kMaxRecent - 1; k > 0; --k) {
+      sh.recent[k] = sh.recent[k - 1];
+    }
+    sh.recent[0] = self->cssAncestorMasks_[self->depth];
+    if (sh.recentCount < ChapterHtmlSlimParser::SiblingHistory::kMaxRecent) {
+      ++sh.recentCount;
+    }
+    sh.any |= self->cssAncestorMasks_[self->depth];
+  }
     LOG_DBG("EHP", "nested table end, depth now %d", self->currentTable->depth);
     return;
   }
@@ -4914,6 +4923,18 @@ void ChapterHtmlSlimParser::endElementBody(ChapterHtmlSlimParser* self, const ch
   }
 
   self->depth -= 1;
+  if (self->cssParser && self->cssParser->hasComplexRules() && self->depth >= 0 &&
+      static_cast<size_t>(self->depth) < kMaxCssAncestors) {
+    auto& sh = self->cssSiblingHistory_[self->depth];
+    for (size_t k = ChapterHtmlSlimParser::SiblingHistory::kMaxRecent - 1; k > 0; --k) {
+      sh.recent[k] = sh.recent[k - 1];
+    }
+    sh.recent[0] = self->cssAncestorMasks_[self->depth];
+    if (sh.recentCount < ChapterHtmlSlimParser::SiblingHistory::kMaxRecent) {
+      ++sh.recentCount;
+    }
+    sh.any |= self->cssAncestorMasks_[self->depth];
+  }
 
   // Decrement float depth when the floated element's scope closes.
   while (self->floatDepth_ > 0 && self->floatOpenDepths_[self->floatDepth_ - 1] >= self->depth) {
@@ -5475,7 +5496,7 @@ bool ChapterHtmlSlimParser::finalize() {
     // Both borrow elements of currentPage, and the layoutFailed / empty-final-page paths
     // reach here without going through emitPage(), which is the other place they are cleared.
     deferredPageImage_ = nullptr;
-    deferredDropCapLine_ = nullptr;
+    deferredDropCap_ = nullptr;
     currentPage.reset();
     releasePageBlock();
     currentTextBlock.reset();
@@ -5679,7 +5700,7 @@ ParsedText::LineProcessResult ChapterHtmlSlimParser::addLineToPage(std::unique_p
   paragraphLinesOnPage_ = static_cast<uint16_t>((paragraphStart ? 0 : paragraphLinesOnPage_) + 1);
 
   // A float placed with this line (a picture or a drop cap beside it) reaches down by its own height.
-  const bool floatPlaced = isFirstLineOfBlock && (deferredPageImage_ || deferredDropCapLine_);
+  const bool floatPlaced = isFirstLineOfBlock && (deferredPageImage_ || deferredDropCap_);
 
   // On the first line of a block with a deferred inline image, fix the image's
   // yPos so its top aligns with the glyph top of the first text line.
@@ -5692,9 +5713,9 @@ ParsedText::LineProcessResult ChapterHtmlSlimParser::addLineToPage(std::unique_p
 
   // Same deferred fix for a drop cap: re-base to the first line's top, keeping the
   // ink-alignment offset computed in finalizePendingDropCap.
-  if (isFirstLineOfBlock && deferredDropCapLine_) {
-    deferredDropCapLine_->yPos = static_cast<int16_t>(currentPageNextY + dropCapYAdjust_);
-    deferredDropCapLine_ = nullptr;
+  if (isFirstLineOfBlock && deferredDropCap_) {
+    deferredDropCap_->yPos = static_cast<int16_t>(currentPageNextY + dropCapYAdjust_);
+    deferredDropCap_ = nullptr;
   }
 
   // The line's glyphs reach the font's full line height below its text's top, more than the advance under a tight
@@ -5865,7 +5886,7 @@ void ChapterHtmlSlimParser::makePages() {
   // those blocks; here we re-inject the same zone into every later block that still
   // overlaps the image vertically, so they all wrap beside it — then drop it once
   // layout has passed the image bottom.
-  const bool isOriginatingBlock = static_cast<bool>(deferredPageImage_) || static_cast<bool>(deferredDropCapLine_);
+  const bool isOriginatingBlock = static_cast<bool>(deferredPageImage_) || static_cast<bool>(deferredDropCap_);
   if (activeFloatBottom_ > 0 && currentPageNextY >= activeFloatBottom_) {
     activeFloatBottom_ = 0;  // layout has moved past the image; float no longer applies
   }

@@ -441,7 +441,7 @@ class ChapterHtmlSlimParser final : public Print {
   // used for left-floated inline images.
   // CSS initial-letter asks for one in so many lines, on such a span (float and size or not) or on the paragraph's
   // ::first-letter: the letter is then as tall as the lines it spans, whatever font-size the book gives it.
-  static constexpr float kDropCapMinMultiplier = 1.95f;  // spans below this render inline
+  static constexpr float kDropCapMinMultiplier = 1.5f;   // spans below this render inline
   static constexpr float kDropCapMaxMultiplier = 4.0f;   // ≈3 text lines tall
   static constexpr int16_t kDropCapGapPx = 6;            // horizontal gap between cap and text
   // The most lines an initial-letter cap spans (crosspoint-reader's MAX_INITIAL_LETTER too), and fewer where the cap
@@ -464,7 +464,7 @@ class ChapterHtmlSlimParser final : public Print {
     uint32_t visibleOffset = 0;  // offset of the first captured byte
   };
   PendingDropCap pendingDropCap_;
-  PageLine* deferredDropCapLine_ = nullptr;  // borrowed from currentPage; its yPos needs updating
+  PageDropCap* deferredDropCap_ = nullptr;  // borrowed from currentPage; its yPos needs updating
   // Offset from the paragraph's first-line top to the cap PageLine's yPos, so the cap's
   // INK top (not its leading-padded ascender top) aligns with the first line's ink top.
   int16_t dropCapYAdjust_ = 0;
@@ -959,6 +959,13 @@ class ChapterHtmlSlimParser final : public Print {
   // earlier, clear theirs so a descendant never sees a stale sibling's mask.
   static constexpr size_t kMaxCssAncestors = 32;
   uint64_t cssAncestorMasks_[kMaxCssAncestors] = {};
+  struct SiblingHistory {
+    static constexpr size_t kMaxRecent = 4;
+    uint64_t recent[kMaxRecent] = {};
+    uint8_t recentCount = 0;
+    uint64_t any = 0;
+  };
+  SiblingHistory cssSiblingHistory_[kMaxCssAncestors] = {};
   // The ancestry of the element opening at `depth` (whose own mask it computes).
   CssParser::Ancestry cssAncestry(const std::string& tagName, const std::string& classAttr,
                                   const std::string& idAttr) const;

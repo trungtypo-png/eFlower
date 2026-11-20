@@ -32,11 +32,11 @@ class BuildArena;  // lib/Memory — optional backing store for the disk index (
  *   - Class selectors: .classname
  *   - Combined: element.classname
  *   - Compounds: .a.b, p.a.b, #id.a, p#id.a (up to 7 classes), and the universal *
- *   - Descendant and child combinators between compounds: blockquote p, div.poem > p
+ *   - Descendant, child, and sibling combinators between compounds: blockquote p, div.poem > p, h1 + p, h1 ~ p
  *   - Grouped: selector1, selector2 { }
  *
  * Not supported (silently ignored):
- *   - Sibling combinators (+, ~) and attribute selectors
+ *   - Attribute selectors
  *   - Pseudo-classes and pseudo-elements, but ::first-letter (and :first-letter) after a selector the rules above
  *     take, kept apart for the paragraph's drop cap (resolveFirstLetterStyle)
  *   - Media queries (content is skipped)
@@ -137,7 +137,7 @@ class CssParser {
   // v35 also: `initial-letter` (a byte after the flow word) and ::first-letter rules (flags bit 2) are persisted.
   // v35 also: borders and background colours (CssBox, three bytes after the initial-letter byte; the <hr> facts too).
   // v35 also: vertical-align middle, text-top, text-bottom, top, bottom and a length (three vertAlign bytes).
-  static constexpr uint8_t CSS_CACHE_VERSION = 35;
+  static constexpr uint8_t CSS_CACHE_VERSION = 36;
   // Bytes before the complex-rule table and the sorted offset index: version(1) + ruleCount(2) +
   // totalSelectorCandidates(4) + unsupportedSelectorSkips(4) + flags(1) + complexTableBytes(2).
   static constexpr uint32_t CSS_CACHE_HEADER_BYTES = 14;
@@ -197,6 +197,9 @@ class CssParser {
     const uint64_t* masks = nullptr;  // outermost first; masks[depth - 1] is the parent
     size_t depth = 0;
     uint64_t self = 0;  // the element's own compoundMask
+    const uint64_t* prevSiblings = nullptr;  // preceding siblings at this depth, most recent first
+    size_t prevSiblingCount = 0;
+    uint64_t allPrevSiblingsMask = 0;  // OR of all preceding sibling compoundMasks at this depth
   };
   // True when the sheet has compound, descendant or child selectors, so compoundMask is worth
   // calling; false for most books, which then pay nothing for any of this.

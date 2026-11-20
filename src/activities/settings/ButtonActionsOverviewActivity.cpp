@@ -27,8 +27,13 @@ constexpr std::array<ButtonRow, 7> kButtonRows = {{
     {StrId::STR_BTN_BACK, StrId::STR_BTN_BACK},
     {StrId::STR_BTN_LEFT, StrId::STR_BTN_LEFT},
     {StrId::STR_BTN_RIGHT, StrId::STR_BTN_RIGHT},
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+    {StrId::STR_BTN_VOL_UP, StrId::STR_BTN_VOL_UP},
+    {StrId::STR_BTN_VOL_DOWN, StrId::STR_BTN_VOL_DOWN},
+#else
     {StrId::STR_BTN_UP, StrId::STR_BTN_UP},
     {StrId::STR_BTN_DOWN, StrId::STR_BTN_DOWN},
+#endif
     {StrId::STR_BTN_CONFIRM, StrId::STR_BTN_CONFIRM},
 }};
 
@@ -81,8 +86,10 @@ void ButtonActionsOverviewActivity::onExit() {
 }
 
 void ButtonActionsOverviewActivity::loop() {
+  int tapX = 0, tapY = 0;
   if (mappedInput.wasPressed(MappedInputManager::Button::Back) ||
-      mappedInput.wasPressed(MappedInputManager::Button::Confirm)) {
+      mappedInput.wasPressed(MappedInputManager::Button::Confirm) ||
+      mappedInput.wasScreenTapped(tapX, tapY)) {
     finish();
     return;
   }

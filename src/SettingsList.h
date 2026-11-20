@@ -105,6 +105,7 @@ struct RowSink {
 inline std::vector<StrId> uiThemeChoices() {
   std::vector<StrId> themes = {StrId::STR_THEME_CLASSIC, StrId::STR_THEME_LYRA, StrId::STR_THEME_LYRA_EXTENDED};
   if (!PanelMetrics::COMPACT) themes.push_back(StrId::STR_THEME_LYRA_CAROUSEL);
+  if (!PanelMetrics::COMPACT) themes.push_back(StrId::STR_THEME_FLOWER);
   return themes;
 }
 
@@ -519,35 +520,42 @@ inline void buildSettings(const RowSink& emit) {
            .withSubmenu(StrId::STR_BTN_RIGHT)
            .withSelectorActivity());
   // Page Back button: short=previous page, double=ignore, long=chapter back
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  constexpr StrId kUpBtnSubmenu = StrId::STR_BTN_VOL_UP;
+  constexpr StrId kDownBtnSubmenu = StrId::STR_BTN_VOL_DOWN;
+#else
+  constexpr StrId kUpBtnSubmenu = StrId::STR_BTN_UP;
+  constexpr StrId kDownBtnSubmenu = StrId::STR_BTN_DOWN;
+#endif
   emit(SettingInfo::Enum(StrId::STR_BTN_SHORT_PRESS, &CrossPointSettings::btnShortPageBack,
                          makeBtnActionOptions(StrId::STR_BTN_DEF_PREV_PAGE), "btnShortPageBack",
                          StrId::STR_CAT_CONTROLS)
-           .withSubmenu(StrId::STR_BTN_UP)
+           .withSubmenu(kUpBtnSubmenu)
            .withSelectorActivity());
   emit(SettingInfo::Enum(StrId::STR_BTN_DOUBLE_PRESS, &CrossPointSettings::btnDoublePageBack,
                          makeBtnActionOptions(StrId::STR_BTN_DEF_IGNORE), "btnDoublePageBack", StrId::STR_CAT_CONTROLS)
-           .withSubmenu(StrId::STR_BTN_UP)
+           .withSubmenu(kUpBtnSubmenu)
            .withSelectorActivity());
   emit(SettingInfo::Enum(StrId::STR_BTN_LONG_PRESS, &CrossPointSettings::btnLongPageBack,
                          makeBtnActionOptions(StrId::STR_BTN_DEF_CHAPTER_BACK), "btnLongPageBack",
                          StrId::STR_CAT_CONTROLS)
-           .withSubmenu(StrId::STR_BTN_UP)
+           .withSubmenu(kUpBtnSubmenu)
            .withSelectorActivity());
   // Page Forward button: short=next page, double=ignore, long=chapter forward
   emit(SettingInfo::Enum(StrId::STR_BTN_SHORT_PRESS, &CrossPointSettings::btnShortPageForward,
                          makeBtnActionOptions(StrId::STR_BTN_DEF_NEXT_PAGE), "btnShortPageForward",
                          StrId::STR_CAT_CONTROLS)
-           .withSubmenu(StrId::STR_BTN_DOWN)
+           .withSubmenu(kDownBtnSubmenu)
            .withSelectorActivity());
   emit(SettingInfo::Enum(StrId::STR_BTN_DOUBLE_PRESS, &CrossPointSettings::btnDoublePageForward,
                          makeBtnActionOptions(StrId::STR_BTN_DEF_IGNORE), "btnDoublePageForward",
                          StrId::STR_CAT_CONTROLS)
-           .withSubmenu(StrId::STR_BTN_DOWN)
+           .withSubmenu(kDownBtnSubmenu)
            .withSelectorActivity());
   emit(SettingInfo::Enum(StrId::STR_BTN_LONG_PRESS, &CrossPointSettings::btnLongPageForward,
                          makeBtnActionOptions(StrId::STR_BTN_DEF_CHAPTER_FORWARD), "btnLongPageForward",
                          StrId::STR_CAT_CONTROLS)
-           .withSubmenu(StrId::STR_BTN_DOWN)
+           .withSubmenu(kDownBtnSubmenu)
            .withSelectorActivity());
   // Power button: short=ignore, double=ignore, long=sleep (via hold timer, not event system)
   emit(SettingInfo::Enum(StrId::STR_BTN_SHORT_PRESS, &CrossPointSettings::btnShortPower,

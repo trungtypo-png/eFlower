@@ -20,6 +20,7 @@
 #include <HalI2cBus.h>
 #if defined(FREEINK_DEVICE_METALIO_EINK4_PLUS) && FREEINK_DEVICE_METALIO_EINK4_PLUS
 #include <HapticManager.h>
+#include <I2cBusLock.h>
 #endif
 #include <HalPowerManager.h>
 #include <HalSpiBus.h>
@@ -1194,12 +1195,7 @@ void setup() {
   BoardConfig::holdPowerRails();
 
 #if FREEINK_DEVICE_METALIO_EINK4_PLUS
-  // EXT1 records the edge across the bootloader. The key may already be released by setup().
-  const bool expanderWake = esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_EXT1 &&
-                            (esp_sleep_get_ext1_wakeup_status() & (1ULL << freeink::metalioplus::EXPANDER_INT_GPIO));
-  if (esp_reset_reason() == ESP_RST_DEEPSLEEP && !expanderWake && !freeink::metalioplus::powerKeyHeld()) {
-    powerManager.sleepOnExpanderKey();
-  }
+  powerManager.rejectNonPowerMetalioWake();
   WiFi.persistent(false);
 #endif
 
@@ -1374,6 +1370,11 @@ void setup() {
   // Here rather than inside HalI2cBus because this is the one file that already
   // knows which board it is; the HAL takes a handle and asks no questions.
   HalI2cBus::adoptMutex(BoardT5S3::i2cMutexHandle());
+#elif FREEINK_DEVICE_METALIO_EINK4_PLUS
+  // Unify HalI2cBus with freeink::I2cBusLock so touch, RTC, gauge, EPDiy power,
+  // and TCA9555 haptic writes share one recursive mutex over Wire.
+  freeink::enableI2cBusLock();
+  HalI2cBus::adoptMutex(freeink::i2cBusMutex());
 #endif
   gpio.begin();
 #if FREEINK_DEVICE_METALIO_EINK4_PLUS
@@ -1421,6 +1422,9 @@ void setup() {
 #ifdef ENABLE_SERIAL_LOG
   if (openSerialLogIfHostPresent()) {
     BootDiag::markPhase(BootPhase::SerialUp);
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+    powerManager.logMetalioWake();
+#endif
   }
 #endif
 

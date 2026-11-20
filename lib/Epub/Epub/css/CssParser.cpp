@@ -219,10 +219,14 @@ constexpr uint8_t COMPOUND_HAS_ID = 0x40;
 constexpr uint8_t COMPOUND_CLASS_COUNT = 0x07;
 // An element's classes past this many take no part in compound matching.
 constexpr size_t MAX_ELEMENT_CLASSES = 8;
-// A complex rule's steps: the compound index, and whether the step must be the parent of the one
-// before it (child combinator) rather than any ancestor (descendant combinator).
+// A complex rule's steps: the compound index, and the combinator between this step and the one
+// before it (descendant ' ', child '>', adjacent sibling '+', general sibling '~').
 constexpr uint8_t STEP_COMPOUND = 0x3F;
+constexpr uint8_t STEP_COMBINATOR_MASK = 0xC0;
+constexpr uint8_t STEP_DESCENDANT = 0x00;
 constexpr uint8_t STEP_CHILD = 0x40;
+constexpr uint8_t STEP_ADJ_SIBLING = 0x80;
+constexpr uint8_t STEP_GEN_SIBLING = 0xC0;
 // A complex rule's steps byte: the step count, and whether the rule is a ::first-letter's.
 constexpr uint8_t RULE_STEP_COUNT = 0x0F;
 constexpr uint8_t RULE_FIRST_LETTER = 0x80;
@@ -377,16 +381,45 @@ uint32_t addSpecificity(const uint32_t a, const uint32_t b) {
   return sum;
 }
 
-// Whether a complex rule's ancestor steps (steps[1..count)) sit on the element's ancestors, whose
-// compound masks are masks[0..depth), masks[depth - 1] the parent. Right to left: a run of child
-// steps must sit on consecutive ancestors, and a descendant step starts a run that may sit on any
-// ancestor above the last one matched. Placing each run as near as it fits leaves the most
-// ancestors to the runs further left, so the first fit is the answer and nothing backtracks:
-// linear in depth x steps whatever the sheet.
-bool chainMatches(const uint8_t* steps, const uint8_t count, const uint64_t* masks, size_t depth) {
-  for (uint8_t i = 1; i < count;) {
+// Whether a complex rule's steps (steps[1..count)) match the element's siblings and ancestors.
+// Leading + / ~ steps match preceding siblings at the subject's depth; remaining space / > steps
+// match ancestors in masks[0..depth).
+bool chainMatches(const uint8_t* steps, const uint8_t count, const CssParser::Ancestry& ancestry) {
+  uint8_t i = 1;
+  size_t sibIdx = 0;
+  while (i < count) {
+    const uint8_t comb = steps[i] & STEP_COMBINATOR_MASK;
+    if (comb == STEP_ADJ_SIBLING) {
+      if (sibIdx >= ancestry.prevSiblingCount || ancestry.prevSiblings == nullptr) return false;
+      if (!((ancestry.prevSiblings[sibIdx] >> (steps[i] & STEP_COMPOUND)) & 1u)) return false;
+      ++sibIdx;
+      ++i;
+    } else if (comb == STEP_GEN_SIBLING) {
+      bool matched = false;
+      if (sibIdx == 0) {
+        matched = ((ancestry.allPrevSiblingsMask >> (steps[i] & STEP_COMPOUND)) & 1u) != 0;
+      } else {
+        for (size_t s = sibIdx; s < ancestry.prevSiblingCount; ++s) {
+          if ((ancestry.prevSiblings[s] >> (steps[i] & STEP_COMPOUND)) & 1u) {
+            matched = true;
+            break;
+          }
+        }
+      }
+      if (!matched) return false;
+      ++i;
+    } else {
+      break;
+    }
+  }
+
+  size_t depth = ancestry.depth;
+  const uint64_t* masks = ancestry.masks;
+  while (i < count) {
+    const uint8_t comb = steps[i] & STEP_COMBINATOR_MASK;
+    if (comb == STEP_ADJ_SIBLING || comb == STEP_GEN_SIBLING) return false;
     uint8_t end = i + 1;
-    while (end < count && (steps[end] & STEP_CHILD)) ++end;
+    while (end < count && (steps[end] & STEP_COMBINATOR_MASK) == STEP_CHILD) ++end;
     const size_t run = end - i;
     // The run with step i on masks[top], step i + k on masks[top - k].
     const auto runAt = [&](const size_t top) {
@@ -396,9 +429,9 @@ bool chainMatches(const uint8_t* steps, const uint8_t count, const uint64_t* mas
       }
       return true;
     };
-    if (depth == 0) return false;
+    if (depth == 0 || masks == nullptr) return false;
     size_t top = depth - 1;
-    if (steps[i] & STEP_CHILD) {
+    if (comb == STEP_CHILD) {
       if (!runAt(top)) return false;
     } else {
       while (!runAt(top)) {
@@ -3508,19 +3541,33 @@ bool CssParser::addComplexRule(const std::string_view selector, const CssStyle& 
   uint32_t specificity = 0;
   for (std::string_view rest = selector;;) {
     size_t start = rest.size();
-    while (start > 0 && rest[start - 1] != ' ' && rest[start - 1] != '>') --start;
+    while (start > 0 && rest[start - 1] != ' ' && rest[start - 1] != '>' && rest[start - 1] != '+' &&
+           rest[start - 1] != '~') {
+      --start;
+    }
     if (count == MAX_COMPLEX_STEPS || !parseCompound(rest.substr(start), compounds[count])) return false;
     specificity = addSpecificity(specificity, compounds[count].specificity());
     rest = rest.substr(0, start);
     ++count;
     if (rest.empty()) break;
-    int children = 0;
-    while (!rest.empty() && (rest.back() == ' ' || rest.back() == '>')) {
-      children += rest.back() == '>' ? 1 : 0;
+    int combinators = 0;
+    uint8_t comb = STEP_DESCENDANT;
+    while (!rest.empty() &&
+           (rest.back() == ' ' || rest.back() == '>' || rest.back() == '+' || rest.back() == '~')) {
+      if (rest.back() != ' ') {
+        ++combinators;
+        if (rest.back() == '>') {
+          comb = STEP_CHILD;
+        } else if (rest.back() == '+') {
+          comb = STEP_ADJ_SIBLING;
+        } else if (rest.back() == '~') {
+          comb = STEP_GEN_SIBLING;
+        }
+      }
       rest.remove_suffix(1);
     }
-    if (rest.empty() || children > 1 || count == MAX_COMPLEX_STEPS) return false;
-    if (children == 1) steps[count] = STEP_CHILD;
+    if (rest.empty() || combinators > 1 || count == MAX_COMPLEX_STEPS) return false;
+    steps[count] = comb;
   }
   uint8_t styleBytes[kMaxCompressedStyle];
   const size_t styleLen = compressStyle(style, styleBytes);
@@ -3636,8 +3683,7 @@ void CssParser::applyComplexRules(const uint64_t self, const Ancestry* ancestry,
       // A rule with ancestor steps makes the result depend on where the element stands, matched
       // or not: the caller must not reuse it for another element with the same tag and class.
       if (steps > 1 && dependsOnAncestors != nullptr) *dependsOnAncestors = true;
-      if (steps == 1 || (ancestry != nullptr && ancestry->masks != nullptr &&
-                         chainMatches(chain, steps, ancestry->masks, ancestry->depth))) {
+      if (steps == 1 || (ancestry != nullptr && chainMatches(chain, steps, *ancestry))) {
         CssStyle style;
         decompressStyle(chain + steps, style);
         cascade.apply(style, readU16(p + 2), readU16(p));

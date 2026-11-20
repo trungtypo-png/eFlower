@@ -83,6 +83,11 @@ struct FontFamilyLayoutFixture : testing::Test {
     const auto page = section.loadPageFromSectionFile();
     if (!page) return lines;
     for (const auto& el : page->elements) {
+      if (el->getTag() == TAG_PageDropCap) {
+        const auto& dc = static_cast<const PageDropCap&>(*el);
+        lines.push_back({dc.getText(), dc.getFontId(), dc.getScale()});
+        continue;
+      }
       if (el->getTag() != TAG_PageLine) continue;
       const TextBlock& block = *static_cast<const PageLine&>(*el).getBlock();
       if (block.wordCount() == 0) continue;

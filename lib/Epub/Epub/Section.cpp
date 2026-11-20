@@ -38,7 +38,8 @@
 #include "parsers/ChapterHtmlSlimParser.h"
 
 namespace {
-constexpr uint8_t SECTION_FILE_VERSION = 124;  // v124: headings (h1-h6 and the blocks inside them) are not
+constexpr uint8_t SECTION_FILE_VERSION = 125;  // v125: drop caps use dedicated TAG_PageDropCap element
+                                               // v124: headings (h1-h6 and the blocks inside them) are not
                                                // hyphenated
                                                // v123: CSS white-space: pre, pre-wrap and break-spaces keep runs of
                                                // spaces (a token each) and line feeds, pre-line keeps line feeds;

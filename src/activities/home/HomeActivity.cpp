@@ -52,6 +52,7 @@ struct HomeScreenLayout {
   int recentTileHeight;
   int recentToMenuGap;
   int menuHeight;
+  int recentShelfHeight = 0;
 };
 
 bool isLyraFamilyTheme() {
@@ -77,11 +78,28 @@ int getMinRecentToMenuGap() {
   return isLyraFamilyTheme() ? LYRA_MIN_RECENT_TO_MENU_GAP : CLASSIC_MIN_RECENT_TO_MENU_GAP;
 }
 
-HomeScreenLayout computeHomeScreenLayout(const ThemeMetrics& metrics, int contentHeight, int menuItemCount) {
+bool showsRecentShelf() {
 #if FREEINK_DEVICE_METALIO_EINK4_PLUS
-  contentHeight -= metrics.verticalSpacing;
+  return SETTINGS.uiTheme == CrossPointSettings::UI_THEME::CLASSIC ||
+         SETTINGS.uiTheme == CrossPointSettings::UI_THEME::LYRA;
+#else
+  return false;
 #endif
+}
+
+HomeScreenLayout computeHomeScreenLayout(const ThemeMetrics& metrics, int contentHeight, int menuItemCount,
+                                         int recentCount) {
   HomeScreenLayout layout{metrics.homeCoverTileHeight, metrics.verticalSpacing, 0};
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  contentHeight -= 24;
+  if (recentCount == 0) layout.recentTileHeight = 280;
+  if (showsRecentShelf() && recentCount > 1) {
+    layout.recentShelfHeight = 108;
+    contentHeight -= layout.recentShelfHeight + metrics.verticalSpacing;
+  }
+#else
+  (void)recentCount;
+#endif
 
   const int menuRequiredHeight =
       menuItemCount * metrics.menuRowHeight + std::max(0, menuItemCount - 1) * metrics.menuSpacing;
@@ -133,6 +151,12 @@ void HomeActivity::rebuildMenuEntries() {
   menuEntries.reserve(6);  // all six shown, or five plus More
   const HomeMenuAvailability availability{.hasBookmarks = GLOBAL_BOOKMARKS.hasAny()};
   collectHomeMenuEntries(HomeMenuPlacement::Home, availability, menuEntries);
+  if (SETTINGS.uiTheme == CrossPointSettings::UI_THEME::FLOWER) {
+    menuEntries.erase(
+        std::remove_if(menuEntries.begin(), menuEntries.end(),
+                       [](const HomeMenuEntry& e) { return e.action == HomeMenuAction::Recent; }),
+        menuEntries.end());
+  }
 }
 
 void HomeActivity::loadRecentBooks(int maxBooks) {
@@ -327,6 +351,8 @@ void HomeActivity::loadRecentCovers(int coverHeight) {
     coverLoaderHeight_ = coverHeight;
   }
 
+  // The recent shelf shows titles and authors. Only the lead book needs a thumbnail there.
+  const size_t coverCount = showsRecentShelf() ? std::min<size_t>(1, recentBooks.size()) : recentBooks.size();
   // One book at a time, through the shared CoverThumbLoader: every size of it from one decode where
   // the cover allows (R9 item 2), sliced so a press pauses the work where it stands (item 3). This
   // screen keeps only what is its own: the order of the books, the per-session retry budget, the
@@ -334,7 +360,7 @@ void HomeActivity::loadRecentCovers(int coverHeight) {
   while (true) {
     if (!coverLoader.busy()) {
       // The next book whose cover is not on the card yet.
-      for (; nextRecentCoverIndex < recentBooks.size(); nextRecentCoverIndex++) {
+      for (; nextRecentCoverIndex < coverCount; nextRecentCoverIndex++) {
         RecentBook& book = recentBooks[nextRecentCoverIndex];
         if (!Storage.exists(book.path.c_str())) continue;
         if (!coverLoader.complete(book.path)) break;
@@ -348,7 +374,7 @@ void HomeActivity::loadRecentCovers(int coverHeight) {
           book.coverBmpPath = placeholder;
         }
       }
-      if (nextRecentCoverIndex >= recentBooks.size()) break;  // every cover resolved
+      if (nextRecentCoverIndex >= coverCount) break;  // every cover resolved
 
       // Button input has priority: never start a decode while a press is queued, or while the
       // frame it asked for is being drawn. The next pass picks the same book up.
@@ -704,8 +730,9 @@ void HomeActivity::loop() {
     if (firstRenderDone && !recentsLoaded && !recentsLoading && !inputWaiting) {
       const auto& metrics = UITheme::getInstance().getMetrics();
       const Rect contentRect = UITheme::getContentRect(renderer, UITheme::showsHomeButtonHints(), false);
-      const HomeScreenLayout layout =
-          computeHomeScreenLayout(metrics, contentRect.height, static_cast<int>(menuEntries.size()));
+      const HomeScreenLayout layout = computeHomeScreenLayout(metrics, contentRect.height,
+                                                              static_cast<int>(menuEntries.size()),
+                                                              static_cast<int>(recentBooks.size()));
       loadRecentCovers(getHomeCoverRenderHeight(layout));
       return;
     }
@@ -789,7 +816,8 @@ void HomeActivity::render(RenderLock&&) {
     selectorIndex = std::max(0, totalItems - 1);
   }
 
-  const HomeScreenLayout layout = computeHomeScreenLayout(metrics, contentRect.height, menuCount);
+  const HomeScreenLayout layout =
+      computeHomeScreenLayout(metrics, contentRect.height, menuCount, static_cast<int>(recentBooks.size()));
 
   coverRectX = contentRect.x;
   coverRectY = metrics.homeTopPadding;
@@ -805,10 +833,47 @@ void HomeActivity::render(RenderLock&&) {
                           recentBooks, selectorIndex, coverRendered, coverBufferStored, bufferRestored,
                           [this, isCarousel] { return !isCarousel && storeCoverBuffer(); });
 
+  int menuY = metrics.homeTopPadding + layout.recentTileHeight + layout.recentToMenuGap;
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  if (layout.recentShelfHeight > 0) {
+    TapTargets::Set coverTargets;
+    TapTargets::Recorder::Builder targets;
+    if (TapTargets::homeCovers().snapshot(coverTargets)) {
+      for (int i = 0; i < coverTargets.count; ++i) {
+        const auto& t = coverTargets.items[i];
+        targets.add(t.x, t.y, t.w, t.h, t.value);
+      }
+    }
+    const int count = static_cast<int>(recentBooks.size()) - 1;
+    const int gap = 12;
+    const int width = (contentRect.width - 2 * metrics.contentSidePadding - (count - 1) * gap) / count;
+    const int height = layout.recentShelfHeight;
+    for (int i = 0; i < count; ++i) {
+      const int index = i + 1;
+      const auto& book = recentBooks[index];
+      const int x = contentRect.x + metrics.contentSidePadding + i * (width + gap);
+      renderer.drawRoundedRect(x, menuY, width, height, index == selectorIndex ? 3 : 1, 8, true);
+      const auto title = renderer.wrappedText(UI_10_FONT_ID, book.title.c_str(), width - 32, 2, EpdFontFamily::BOLD);
+      const int lineHeight = renderer.getLineHeight(UI_10_FONT_ID);
+      const int authorHeight = book.author.empty() ? 0 : renderer.getLineHeight(SMALL_FONT_ID) + 4;
+      int textY = menuY + (height - static_cast<int>(title.size()) * lineHeight - authorHeight) / 2;
+      for (const auto& line : title) {
+        renderer.drawText(UI_10_FONT_ID, x + 16, textY, line.c_str(), true, EpdFontFamily::BOLD);
+        textY += lineHeight;
+      }
+      if (!book.author.empty()) {
+        const auto author = renderer.truncatedText(SMALL_FONT_ID, book.author.c_str(), width - 32);
+        renderer.drawText(SMALL_FONT_ID, x + 16, textY + 4, author.c_str());
+      }
+      targets.add(x, menuY, width, height, index);
+    }
+    TapTargets::homeCovers().record(targets);
+    menuY += height + metrics.verticalSpacing;
+  }
+#endif
   theme.drawButtonMenu(
       renderer,
-      Rect{contentRect.x, metrics.homeTopPadding + layout.recentTileHeight + layout.recentToMenuGap, contentRect.width,
-           layout.menuHeight},
+      Rect{contentRect.x, menuY, contentRect.width, layout.menuHeight},
       menuCount, selectorIndex - static_cast<int>(recentBooks.size()),
       [this](int index) { return std::string(I18N.get(menuEntries[index].label)); },
       [this](int index) { return menuEntries[index].icon; });

@@ -108,7 +108,7 @@ constexpr int kMenuHighlightSize = kMenuIconSize + 2 * kHighlightPad;
 int menuRowY(const GfxRenderer& renderer) { return renderer.getScreenHeight() - bottomReservedHeight(renderer) - kMenuTileH; }
 #if FREEINK_DEVICE_METALIO_EINK4_PLUS
 constexpr int kTouchMenuColumns = 3;
-constexpr int kTouchMenuTileHeight = 112;
+constexpr int kTouchMenuTileHeight = 164;
 constexpr int kTouchMenuGap = 12;
 constexpr int kTouchMenuBottomPadding = 24;
 #endif
@@ -752,15 +752,16 @@ void LyraCarouselTheme::drawButtonMenu(GfxRenderer& renderer, Rect rect, int but
   const int screenW = renderer.getScreenWidth();
 #if FREEINK_DEVICE_METALIO_EINK4_PLUS
   const int side = UITheme::getInstance().getMetrics().contentSidePadding;
-  const int tileW = (screenW - 2 * side - (kTouchMenuColumns - 1) * kTouchMenuGap) / kTouchMenuColumns;
-  const int rowCount = (buttonCount + kTouchMenuColumns - 1) / kTouchMenuColumns;
+  const int columns = std::max(kTouchMenuColumns, (buttonCount + 1) / 2);
+  const int tileW = (screenW - 2 * side - (columns - 1) * kTouchMenuGap) / columns;
+  const int rowCount = (buttonCount + columns - 1) / columns;
   const int menuHeight = rowCount * kTouchMenuTileHeight + (rowCount - 1) * kTouchMenuGap;
   const int top = renderer.getScreenHeight() - kTouchMenuBottomPadding - menuHeight;
   const int labelHeight = renderer.getLineHeight(UI_10_FONT_ID);
   TapTargets::Recorder::Builder targets;
   for (int i = 0; i < buttonCount; ++i) {
-    const int x = side + (i % kTouchMenuColumns) * (tileW + kTouchMenuGap);
-    const int y = top + (i / kTouchMenuColumns) * (kTouchMenuTileHeight + kTouchMenuGap);
+    const int x = side + (i % columns) * (tileW + kTouchMenuGap);
+    const int y = top + (i / columns) * (kTouchMenuTileHeight + kTouchMenuGap);
     const bool selected = i == selectedIndex;
     const int iconX = x + (tileW - kMenuIconSize) / 2;
     const int iconY = y + (kTouchMenuTileHeight - kMenuIconSize - labelHeight - 6) / 2;

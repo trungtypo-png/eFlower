@@ -173,9 +173,11 @@ void SettingsActivity::buildRows() {
   }
 
   // Device-only ACTION items — subcategory drives separator insertion automatically.
+#if !FREEINK_DEVICE_METALIO_EINK4_PLUS
   controlsSettings.insert(controlsSettings.begin(),
                           SettingInfo::Action(StrId::STR_REMAP_FRONT_BUTTONS, SettingAction::RemapFrontButtons));
   controlsSettings.insert(controlsSettings.begin(), SettingInfo::Separator(StrId::STR_MENU_BTN_PHYSICAL));
+#endif
 
   // Button Actions overview lives at the end of the Button Actions section (same subcategory as
   // the per-button submenus, so no new separator is inserted).

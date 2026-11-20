@@ -54,6 +54,11 @@ struct IndicRules : testing::Test {
           if (seen) return;
           seen = true;
           for (const auto& element : page.elements) {
+            if (element->getTag() == TAG_PageDropCap) {
+              ++result.dropCaps;
+              result.words.push_back({static_cast<const PageDropCap&>(*element).getText(), false});
+              continue;
+            }
             if (element->getTag() != TAG_PageLine) continue;
             const TextBlock& block = *static_cast<const PageLine&>(*element).getBlock();
             // A drop cap is a line of its own, set larger than the text.

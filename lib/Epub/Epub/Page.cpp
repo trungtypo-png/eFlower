@@ -123,6 +123,56 @@ std::unique_ptr<PageHR> PageHR::deserialize(serialization::BufferedFileReader& i
   return std::unique_ptr<PageHR>(new PageHR(xPos, yPos, width));
 }
 
+PageDropCap::PageDropCap(const int32_t fontId, const uint16_t scale256, const EpdFontFamily::Style style,
+                         const char* utf8, const int16_t xPos, const int16_t yPos)
+    : PageElement(xPos, yPos), fontId(fontId), scale256(scale256), style(style) {
+  if (utf8) {
+    strncpy(text, utf8, MAX_TEXT_BYTES);
+    text[MAX_TEXT_BYTES] = '\0';
+  }
+}
+
+void PageDropCap::render(GfxRenderer& renderer, const int sectionFontId, const int xOffset, const int yOffset) {
+  const int drawFontId = fontId != 0 ? fontId : sectionFontId;
+  renderer.drawTextScaled(drawFontId, xPos + xOffset, yPos + yOffset, text, true, style,
+                          static_cast<float>(scale256) / 256.0f);
+}
+
+bool PageDropCap::serialize(serialization::BufferedFileWriter& out) {
+  out.writePod(xPos);
+  out.writePod(yPos);
+  out.writePod(fontId);
+  out.writePod(scale256);
+  out.writePod(static_cast<uint8_t>(style));
+  const auto length = static_cast<uint8_t>(strnlen(text, MAX_TEXT_BYTES));
+  out.writePod(length);
+  return out.write(text, length);
+}
+
+std::unique_ptr<PageDropCap> PageDropCap::deserialize(serialization::BufferedFileReader& in) {
+  int16_t xPos = 0;
+  int16_t yPos = 0;
+  int32_t fontId = 0;
+  uint16_t scale256 = 0;
+  uint8_t style = 0;
+  uint8_t length = 0;
+  in.readPod(xPos);
+  in.readPod(yPos);
+  in.readPod(fontId);
+  in.readPod(scale256);
+  in.readPod(style);
+  in.readPod(length);
+  char text[MAX_TEXT_BYTES + 1] = {};
+  if (length == 0 || length > MAX_TEXT_BYTES || scale256 == 0 || !in.read(text, length)) {
+    LOG_ERR("PGE", "Deserialization failed: invalid drop cap");
+    return nullptr;
+  }
+  auto dropCap =
+      makeUniqueNoThrow<PageDropCap>(fontId, scale256, static_cast<EpdFontFamily::Style>(style), text, xPos, yPos);
+  if (!dropCap) LOG_ERR("PGE", "Deserialization failed: could not allocate PageDropCap");
+  return dropCap;
+}
+
 namespace {
 // Each column's left edge, and the table's right edge last, for a table `totalWidth` wide drawn at drawX. Integer
 // division per edge, so rounding does not drift across the columns. Idea from uxjulia/CrossInk; rewritten for our
@@ -719,6 +769,10 @@ std::unique_ptr<Page> Page::deserialize(serialization::BufferedFileReader& in, B
       auto box = PageBox::deserialize(in);
       if (!box) return nullptr;
       page->elements.push_back(std::move(box));
+    } else if (tag == TAG_PageDropCap) {
+      auto dropCap = PageDropCap::deserialize(in);
+      if (!dropCap) return nullptr;
+      page->elements.push_back(std::move(dropCap));
     } else {
       LOG_ERR("PGE", "Deserialization failed: Unknown tag %u", tag);
       return nullptr;

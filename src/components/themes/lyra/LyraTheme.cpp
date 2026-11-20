@@ -827,6 +827,11 @@ void LyraTheme::drawButtonMenu(GfxRenderer& renderer, Rect rect, int buttonCount
                                const std::function<UIIcon(int index)>& rowIcon) const {
   int rowHeight = UITheme::getInstance().getMetrics().menuRowHeight;
   int rowSpacing = UITheme::getInstance().getMetrics().menuSpacing;
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  if (buttonCount > 0) {
+    rowHeight = std::max(rowHeight, std::min(120, (rect.height - (buttonCount - 1) * rowSpacing) / buttonCount));
+  }
+#endif
   if (buttonCount > 0 && rect.height > 0) {
     const int defaultHeight = buttonCount * rowHeight + std::max(0, buttonCount - 1) * rowSpacing;
     if (defaultHeight > rect.height) {

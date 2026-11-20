@@ -16,6 +16,7 @@
 #include "components/themes/ButtonGeometry.h"
 #include "components/themes/HeaderLayout.h"
 #include "components/themes/lyra/Lyra3CoversTheme.h"
+#include "components/themes/flower/FlowerTheme.h"
 #include "components/themes/lyra/LyraCarouselTheme.h"
 #include "components/themes/lyra/LyraTheme.h"
 
@@ -91,6 +92,11 @@ void UITheme::setTheme(CrossPointSettings::UI_THEME type) {
       currentTheme = std::make_unique<LyraCarouselTheme>();
       currentMetrics = LyraCarouselMetrics::values;
       break;
+    case CrossPointSettings::UI_THEME::FLOWER:
+      LOG_DBG("UI", "Using Flower theme");
+      currentTheme = std::make_unique<FlowerTheme>();
+      currentMetrics = FlowerMetrics::values;
+      break;
     default:
       LOG_ERR("UI", "Unknown theme %d, falling back to Classic", static_cast<int>(type));
       currentTheme = std::make_unique<BaseTheme>();
@@ -109,15 +115,18 @@ void UITheme::setTheme(CrossPointSettings::UI_THEME type) {
   currentMetrics.homeTopPadding = 72;
   switch (type) {
     case CrossPointSettings::UI_THEME::LYRA:
-      currentMetrics.homeCoverTileHeight = 406;
+      currentMetrics.homeCoverTileHeight = 438;
+      currentMetrics.homeRecentBooksCount = 3;
       break;
     case CrossPointSettings::UI_THEME::LYRA_3_COVERS:
-      currentMetrics.homeCoverTileHeight = 448;
+      currentMetrics.homeCoverTileHeight = 498;
       break;
     case CrossPointSettings::UI_THEME::LYRA_CAROUSEL:
+    case CrossPointSettings::UI_THEME::FLOWER:
       break;
     default:
-      currentMetrics.homeCoverTileHeight = 520;
+      currentMetrics.homeCoverTileHeight = 466;
+      currentMetrics.homeRecentBooksCount = 3;
       break;
   }
 #endif

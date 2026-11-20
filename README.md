@@ -1,19 +1,30 @@
 <p align="center"><img src="docs/images/logo.png" width="160" alt="Witch Reader logo: a smiling witch in a pointed hat with a star"></p>
 
-# Witch(hunt) Reader
+# WitchHunt for Metalio 4 Plus
 
-E-reader firmware for the Xteink X3, X4 and X4 Pro, the LilyGo T5S3 Pro, the Murphy M3 and the BOOX Picco, based on
-[crosspoint-reader](https://github.com/crosspoint-reader/crosspoint-reader), a great piece of software by Dave Allie and
-others. It reads EPUB, TXT, Markdown and XTC books, lays out their CSS properly, and sets text in Latin, Cyrillic,
-Greek, Hebrew, Arabic, ten Indic scripts, Burmese, Chinese, Japanese and Korean, right to left and top to bottom
-included.
+Custom [Witch(hunt) Reader](https://github.com/jpirnay/witchhunt-reader) e-reader firmware tailored for the **Metalio E-Ink4 Plus** (ESP32-S31, 4.7" 684×1216 parallel EPDiy display, 16 MB PSRAM, FT6336U touch, SC7A20H accelerometer, haptic motor, dual-tone frontlight), based on [crosspoint-reader](https://github.com/crosspoint-reader/crosspoint-reader).
 
-![Book pages on an Xteink X3 in English, Hebrew, Arabic, Hindi, Bengali, Tamil, Burmese, vertical Japanese, Chinese and Korean](docs/images/languages/gallery.png)
+### Metalio E-Ink4 Plus Enhancements
+- **Publisher Styling & Drop Cap (`TAG_PageDropCap`)**: Direct glyph-scaled drop caps with greedy text-wrapping, full CSS sibling combinators (`+` / `~`, e.g. `h1 + p`, `.firstpara`, `::first-letter`), OpenType shaping, RTL and vertical CJK layouts.
+- **Flower Home Theme**: Dark high-contrast Reading Hero Card with cover, progress bar & `Resume` pill, `Today | Streak | WPM` stats strip, balanced 3-column `Recent Books` grid, and 5 icon-only bottom navigation buttons (`Library`, `Reading Stats`, `File Transfer`, `Weather`, `Settings`).
+- **Single-Pass GC16 Anti-Aliasing (`EpdiyDriver`)**: Composes text + anti-aliasing gray planes into a single GC16 waveform (supports Light & Dark mode), eliminating the double-refresh flash on book load and page turns.
+- **Calibrated Auto-Rotate (`SC7A20H`)**: Hardware-verified 180° mount correction (`imuFlipX`, `imuFlipY`) in `BoardConfig.h` and `Imu.cpp`.
+- **Haptic & Hardware Controls**: Unified I2C bus locking for reliable haptic feedback on touch and physical page-turn keys (`Volume Up` / `Volume Down`), accurate Metalio 4 Plus button overview, and tap-to-exit controls screen.
+- **Self-Contained `freeink-sdk`**: Vendored directly into this repository with all Metalio E-Ink4 Plus SDK patches included — clone and build directly with `pio run -e metalio_eink4_plus`.
 
-*Screenshots from an Xteink X3. Every script but Latin is set in a Noto font from the Font Manager.*
+### Build & Flash (Metalio E-Ink4 Plus)
+```bash
+pio run -e metalio_eink4_plus
+# Flash .pio/build/metalio_eink4_plus/firmware.bin to app slot 0x510000
+```
+
+---
+
+## Supported Devices
 
 | Device | Chip | Touch | Notes |
 | --- | --- | --- | --- |
+| **Metalio E-Ink4 Plus** | **ESP32-S31** | **yes** | **16 MB PSRAM, 684×1216 EPDiy, RTC, SC7A20H auto-rotate, haptic, warm/cold light** |
 | Xteink X4 | ESP32-C3 | no | software clock |
 | Xteink X3 | ESP32-C3 | no | clock chip, motion sensor (tilt page turns, auto-rotate) |
 | Xteink X4 Pro | ESP32-S3 | yes | PSRAM, clock chip, reading light |

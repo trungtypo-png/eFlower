@@ -174,7 +174,9 @@ void HalGPIO::begin() {
   //   UART0_RXD 20 = usbDetect.
   inputMgr.begin();
 #if FREEINK_DEVICE_METALIO_EINK4_PLUS
-  HapticManager::getInstance().begin();
+  const bool hapticOk = HapticManager::getInstance().begin();
+  LOG_INF("HAPTIC", "begin=%d supported=%d present=%d", hapticOk,
+          HapticManager::getInstance().supported(), HapticManager::getInstance().present());
 #endif
 
 #if defined(SERIAL_TEST_API) && SERIAL_TEST_API
@@ -349,7 +351,12 @@ void HalGPIO::latchTouchEvents() {
     tap.atMs = now;
     push(tap);
 #if FREEINK_DEVICE_METALIO_EINK4_PLUS
-    HapticManager::getInstance().pulse();
+    {
+      auto& h = HapticManager::getInstance();
+      if (!h.present()) h.begin();
+      const bool ok = h.pulse();
+      LOG_DBG("HAPTIC", "tap pulse=%d present=%d", ok, h.present());
+    }
 #endif
   }
 
@@ -422,9 +429,12 @@ void HalGPIO::sampleOnce() {
   latchTouchGestures(now);
   latchTouchEvents();
 #if FREEINK_DEVICE_METALIO_EINK4_PLUS
-  const uint8_t bezelPageKeys = (1u << BTN_LEFT) | (1u << BTN_RIGHT);
+  const uint8_t bezelPageKeys = (1u << BTN_LEFT) | (1u << BTN_RIGHT) | (1u << BTN_UP) | (1u << BTN_DOWN);
   if ((released & bezelPageKeys) || inputMgr.wasHomeKeyTapped() || inputMgr.wasHomeKeyLongPressed()) {
-    HapticManager::getInstance().pulse();
+    auto& h = HapticManager::getInstance();
+    if (!h.present()) h.begin();
+    const bool ok = h.pulse();
+    LOG_DBG("HAPTIC", "key pulse=%d present=%d", ok, h.present());
   }
 #endif
 
@@ -664,8 +674,15 @@ void HalGPIO::startInputSampler() {
   // input sampler".
   // Watch the btnSampler high-water [MEM] line if changed.
   constexpr uint32_t SAMPLER_STACK_BYTES = FREEINK_CAP_TOUCH ? 4096 : 2048;
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  // The EPDiy feed task already occupies core 0 during panel updates.
+  const BaseType_t created =
+      xTaskCreatePinnedToCore(&HalGPIO::samplerTask, "btnsample", SAMPLER_STACK_BYTES, this, 2,
+                             &samplerTaskHandle_, 1);
+#else
   const BaseType_t created =
       xTaskCreate(&HalGPIO::samplerTask, "btnsample", SAMPLER_STACK_BYTES, this, 2, &samplerTaskHandle_);
+#endif
   if (created != pdPASS || samplerTaskHandle_ == nullptr) {
     LOG_ERR("BTN", "Failed to create input sampler task");
     samplerRunning_.store(false, std::memory_order_release);
