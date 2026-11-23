@@ -185,6 +185,8 @@ void SliderPickerActivity::render(RenderLock&&) {
     valueText = cfg.zeroLabel;
   } else if (!cfg.maxLabel.empty() && value == cfg.maxValue) {
     valueText = cfg.maxLabel;
+  } else if (cfg.formatValue) {
+    valueText = cfg.formatValue(value);
   } else {
     valueText = std::to_string(value) + cfg.suffix;
   }

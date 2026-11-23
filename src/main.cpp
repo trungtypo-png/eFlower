@@ -771,7 +771,7 @@ void enterDeepSleep(bool fromTimeout = false, BootDiag::SleepTrigger trigger = B
 void applyUiFontScale() {
   const bool large = SETTINGS.uiFontSize == CrossPointSettings::UI_FONT_SIZE_LARGE;
 #if FREEINK_DEVICE_METALIO_EINK4_PLUS
-  renderer.replaceFont(SMALL_FONT_ID, ui12FontFamily);
+  renderer.replaceFont(SMALL_FONT_ID, large ? ui12FontFamily : ui10FontFamily);
   renderer.replaceFont(UI_10_FONT_ID, large ? ui14FontFamily : ui12FontFamily);
   renderer.replaceFont(UI_12_FONT_ID, ui14FontFamily);
 #elif FREEINK_DEVICE_MURPHY

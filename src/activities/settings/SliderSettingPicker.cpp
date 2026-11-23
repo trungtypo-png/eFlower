@@ -105,16 +105,19 @@ bool configFor(const SettingAction action, SliderPickerActivity::Config& cfg) {
       previewLitBefore = Frontlight.isOn();
       return true;
     case SettingAction::FrontlightWarmthPicker:
-      // 0 = fully cool, 100 = fully warm. Total brightness is held constant
-      // across the mix by FrontlightManager, so this is a pure colour control.
+      // 0 = fully cool (6500K), 100 = fully warm (2700K). Total brightness is held
+      // constant across the mix by FrontlightManager, so this is a pure colour control.
       cfg = {.titleId = StrId::STR_LIGHT_WARMTH,
              .hintId = StrId::STR_SLIDER_STEP_HINT,
              .minValue = 0,
              .maxValue = 100,
              .initialValue = SETTINGS.frontlightWarmth,
-             .suffix = "%",
+             .suffix = "K",
              .zeroLabel = "",
-             .onPreview = [](const int v) { previewFrontlight(/*warmth=*/true, v); }};
+             .onPreview = [](const int v) { previewFrontlight(/*warmth=*/true, v); },
+             .formatValue = [](const int v) {
+               return std::to_string(HalFrontlight::warmthToKelvin(static_cast<uint8_t>(v))) + "K";
+             }};
       previewLitBefore = Frontlight.isOn();
       return true;
     default:

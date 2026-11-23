@@ -42,8 +42,12 @@ void ReadingSessionTracker::begin(const std::string& docId_, const std::string& 
 
 void ReadingSessionTracker::onPageTurn() {
   if (!active) return;
+  const uint32_t dwellMs = millis() - lastActivityMs;
   flushIdleSinceLastActivity();
-  pagesTurnedThisSession += 1;
+  // Ignore rapid skimming/flipping (< 4 s per page) so page counts and WPM reflect actual reading.
+  if (dwellMs >= 4000) {
+    pagesTurnedThisSession += 1;
+  }
   cutAtMidnight();
 }
 

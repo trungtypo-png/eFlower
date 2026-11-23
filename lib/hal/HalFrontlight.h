@@ -52,6 +52,21 @@ class HalFrontlight {
   // a 0% "on" light is a second, worse way of saying off.
   static constexpr uint8_t MIN_BRIGHTNESS = 1;
 
+  // Dual-CCT frontlight endpoints (0% warmth = cool daylight, 100% = warm tungsten).
+  // Mired-linear interpolation (10^6 / K) matches how mixing two white LED strings
+  // shifts correlated color temperature; rounded to 10K so every 1% step is unique.
+  static constexpr uint16_t COOL_KELVIN = 6500;
+  static constexpr uint16_t WARM_KELVIN = 2700;
+
+  static constexpr uint16_t warmthToKelvin(uint8_t warmPercent) {
+    if (warmPercent > 100) warmPercent = 100;
+    constexpr uint32_t mCool = (100000000u + COOL_KELVIN / 2u) / COOL_KELVIN;
+    constexpr uint32_t mWarm = (100000000u + WARM_KELVIN / 2u) / WARM_KELVIN;
+    const uint32_t mired100 = mCool + ((mWarm - mCool) * warmPercent + 50u) / 100u;
+    const uint32_t kelvin = (100000000u + mired100 / 2u) / mired100;
+    return static_cast<uint16_t>(((kelvin + 5u) / 10u) * 10u);
+  }
+
  private:
   HalFrontlight() = default;
 

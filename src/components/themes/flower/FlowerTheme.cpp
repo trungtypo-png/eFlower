@@ -186,13 +186,16 @@ HomeStatsData loadHomeStats() {
   }
   out.streakStr = streakBuf;
 
-  // Estimate WPM from pages turned (~250 words per e-ink page).
+  // Estimate WPM from pages turned (~130 words per 4.7" e-ink page).
+  // Hide unrealistic values (> 600 WPM from rapid page flipping/testing) instead of clamping to 999.
   if (summary.totalSeconds >= 60 && summary.totalPagesTurned > 0) {
-    const uint64_t words = static_cast<uint64_t>(summary.totalPagesTurned) * 250ULL;
+    const uint64_t words = static_cast<uint64_t>(summary.totalPagesTurned) * 130ULL;
     const uint32_t wpm = static_cast<uint32_t>((words * 60ULL) / summary.totalSeconds);
-    char wpmBuf[16];
-    std::snprintf(wpmBuf, sizeof(wpmBuf), "%u", static_cast<unsigned>(std::clamp<uint32_t>(wpm, 20, 999)));
-    out.wpmStr = wpmBuf;
+    if (wpm >= 20 && wpm <= 600) {
+      char wpmBuf[16];
+      std::snprintf(wpmBuf, sizeof(wpmBuf), "%u", static_cast<unsigned>(wpm));
+      out.wpmStr = wpmBuf;
+    }
   }
   return out;
 }

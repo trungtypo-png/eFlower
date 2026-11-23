@@ -58,8 +58,19 @@ void ReaderBarsController::begin(const bool touch, const bool fontWaits) {
   resetUi();
   area = fui::Rect{0, 0, static_cast<int16_t>(renderer.getScreenWidth()),
                    static_cast<int16_t>(renderer.getScreenHeight())};
-  metrics = ReaderBarsLayout::metricsFor(uiTarget, uiThemeTokens(uiTarget), ListTabBar::HEIGHT, touch, area.width,
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  const int16_t barTabHeight = static_cast<int16_t>(ListTabBar::HEIGHT * 2);
+#else
+  const int16_t barTabHeight = ListTabBar::HEIGHT;
+#endif
+  metrics = ReaderBarsLayout::metricsFor(uiTarget, uiThemeTokens(uiTarget), barTabHeight, touch, area.width,
                                          area.height);
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  metrics.topBar = static_cast<int16_t>(std::max<int>(metrics.topBar, 112));
+  metrics.row = static_cast<int16_t>(metrics.row * 3 / 2);
+  metrics.button = static_cast<int16_t>(metrics.button * 2);
+  metrics.gap = static_cast<int16_t>(metrics.gap * 3 / 2);
+#endif
   fontLabel = fontOptionLabel(layout.font);
   // Three actions, one handler: FreeInkApp keeps 8 a screen and drops any past that without a sign.
   app.on(ACTION_BAR, &ReaderBarsController::onAction, this);

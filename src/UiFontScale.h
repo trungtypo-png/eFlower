@@ -44,7 +44,7 @@ struct Step {
 };
 #if defined(FREEINK_DEVICE_METALIO_EINK4_PLUS) && FREEINK_DEVICE_METALIO_EINK4_PLUS
 inline constexpr Step STEPS[] = {
-    {30, 30, 35},  // Normal: Inter 12/12/14 pt
+    {25, 30, 35},  // Normal: Inter 10/12/14 pt
     {30, 35, 35},  // Large:  Inter 12/14/14 pt
 };
 #elif defined(FREEINK_DEVICE_MURPHY) && FREEINK_DEVICE_MURPHY

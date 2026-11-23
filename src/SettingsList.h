@@ -86,7 +86,9 @@ inline std::string getRefreshFrequencyDisplay(void*) {
 
 inline std::string getFrontlightBrightnessDisplay(void*) { return std::to_string(SETTINGS.frontlightBrightness) + "%"; }
 
-inline std::string getFrontlightWarmthDisplay(void*) { return std::to_string(SETTINGS.frontlightWarmth) + "%"; }
+inline std::string getFrontlightWarmthDisplay(void*) {
+  return std::to_string(HalFrontlight::warmthToKelvin(SETTINGS.frontlightWarmth)) + "K";
+}
 
 // The visitor forEachSetting() hands the builder below, behind a plain function pointer. As a
 // template parameter it compiled the whole ~115-row builder once per visitor, seven copies of

@@ -49,7 +49,15 @@ constexpr char FAHRENHEIT_LABEL[] =
 
 constexpr int EDGE = 12;         // to the panel's edges, and to the button hints
 constexpr int GRAPH_HOURS = 24;  // the days after are the forecast strip's
-enum LocationAction { OpenSettings, GoBack };
+enum LocationAction { OpenSettings, GoBack, RefreshWeather };
+
+GfxRenderer::Orientation weatherOrientation() {
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  return GfxRenderer::Orientation::Portrait;
+#else
+  return GfxRenderer::Orientation::LandscapeClockwise;
+#endif
+}
 
 // Whole multiples, so GfxRenderer's area-weighted resample turns every source pixel into a whole block.
 float heroTextScale() { return PanelMetrics::COMPACT ? 2.0f : 3.0f; }
@@ -130,10 +138,10 @@ int inkAbove(const GfxRenderer& renderer, const int fontId, const char* text, co
 void WeatherActivity::onEnter() {
   Activity::onEnter();
 
-  // Force landscape orientation for weather display
+  // Force board-appropriate orientation for weather display
   {
     RenderLock lock(*this);
-    renderer.setOrientation(GfxRenderer::Orientation::LandscapeClockwise);
+    renderer.setOrientation(weatherOrientation());
   }
 
   state = State::LOADING_CACHE;
@@ -219,10 +227,10 @@ void WeatherActivity::launchWifiSelection() {
 }
 
 void WeatherActivity::onWifiSelectionComplete(bool connected) {
-  // Re-apply landscape after returning from WiFi selection (which uses portrait)
+  // Re-apply weather orientation after returning from WiFi selection (which uses portrait)
   {
     RenderLock lock(*this);
-    renderer.setOrientation(GfxRenderer::Orientation::LandscapeClockwise);
+    renderer.setOrientation(weatherOrientation());
   }
   LOG_DBG("WEA", "onWifiSelectionComplete connected=%d wifiStatus=%d", connected ? 1 : 0, (int)WiFi.status());
 
@@ -297,7 +305,7 @@ void WeatherActivity::openSettingsActivity() {
                          [this](const ActivityResult&) {
                            {
                              RenderLock lock(*this);
-                             renderer.setOrientation(GfxRenderer::Orientation::LandscapeClockwise);
+                             renderer.setOrientation(weatherOrientation());
                            }
                            forceRefresh = true;
                            loadAndDisplay();
@@ -347,6 +355,25 @@ void WeatherActivity::loop() {
   }
 
   if (state == State::ERROR) {
+#if CP_TOUCH_UI && FREEINK_DEVICE_METALIO_EINK4_PLUS
+    int x = 0;
+    int y = 0;
+    if (TapTargets::screenActions().hasTargets() && mappedInput.wasScreenTapped(x, y)) {
+      const int action = TapTargets::screenActions().hitTest(x, y);
+      if (action == GoBack) {
+        onGoHome();
+        return;
+      }
+      if (action == OpenSettings) {
+        openSettingsActivity();
+        return;
+      }
+      if (action == RefreshWeather) {
+        triggerRefresh(false);
+        return;
+      }
+    }
+#endif
     if (mappedInput.wasReleased(MappedInputManager::Button::Confirm)) {
       openSettingsActivity();
     } else if (mappedInput.wasReleased(MappedInputManager::Button::Left) ||
@@ -391,6 +418,27 @@ void WeatherActivity::loop() {
   }
 
   // WEATHER_DISPLAY state
+#if CP_TOUCH_UI && FREEINK_DEVICE_METALIO_EINK4_PLUS
+  {
+    int x = 0;
+    int y = 0;
+    if (TapTargets::screenActions().hasTargets() && mappedInput.wasScreenTapped(x, y)) {
+      const int action = TapTargets::screenActions().hitTest(x, y);
+      if (action == GoBack) {
+        onGoHome();
+        return;
+      }
+      if (action == OpenSettings) {
+        openSettingsActivity();
+        return;
+      }
+      if (action == RefreshWeather) {
+        triggerRefresh(true);
+        return;
+      }
+    }
+  }
+#endif
   if (mappedInput.wasReleased(MappedInputManager::Button::Back)) {
     onGoHome();
   } else if (mappedInput.wasReleased(MappedInputManager::Button::Confirm)) {
@@ -446,18 +494,78 @@ void WeatherActivity::render(RenderLock&&) {
   if (state == State::ERROR) {
     renderer.drawCenteredText(FIT_TITLE_FONT_ID, pageHeight / 2 - 20, tr(STR_ERROR_MSG));
     renderer.drawCenteredText(FIT_BODY_FONT_ID, pageHeight / 2 + 10, errorMessage.c_str());
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+    if (mappedInput.hasTouch() && mappedInput.touchEventsEnabled()) {
+      constexpr int kBtnH = 72;
+      constexpr int kGap = 16;
+      const int totalW = renderer.getScreenWidth() - 48;
+      const int btnW = (totalW - kGap * 2) / 3;
+      const int btnY = pageHeight - kBtnH - 20;
+      const int textH = renderer.getLineHeight(FIT_BODY_FONT_ID);
+      const struct {
+        const char* label;
+        LocationAction action;
+      } buttons[3] = {
+          {tr(STR_BACK), GoBack},
+          {tr(STR_WEATHER_SETTINGS_SHORT), OpenSettings},
+          {tr(STR_WEATHER_REFRESH), RefreshWeather},
+      };
+      TapTargets::Recorder::Builder targets;
+      for (int i = 0; i < 3; ++i) {
+        const int bx = 24 + i * (btnW + kGap);
+        renderer.drawRoundedRect(bx, btnY, btnW, kBtnH, 2, 10, true);
+        const auto txt = renderer.truncatedText(FIT_BODY_FONT_ID, buttons[i].label, btnW - 12);
+        const int tw = renderer.getTextWidth(FIT_BODY_FONT_ID, txt.c_str());
+        renderer.drawText(FIT_BODY_FONT_ID, bx + (btnW - tw) / 2, btnY + (kBtnH - textH) / 2, txt.c_str());
+        targets.add(bx, btnY, btnW, kBtnH, buttons[i].action);
+      }
+      TapTargets::screenActions().record(targets);
+    }
+#else
     const auto labels =
         mappedInput.mapLabels(tr(STR_BACK), tr(STR_WEATHER_SETTINGS_SHORT), tr(STR_WEATHER_REFRESH), "");
     GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
+#endif
     renderer.displayBuffer();
     return;
   }
 
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  const bool touchBar = mappedInput.hasTouch() && mappedInput.touchEventsEnabled();
+  drawForecast(24, touchBar ? 104 : 0);
+  if (touchBar) {
+    constexpr int kBtnH = 72;
+    constexpr int kGap = 16;
+    const int totalW = renderer.getScreenWidth() - 48;
+    const int btnW = (totalW - kGap * 2) / 3;
+    const int btnY = pageHeight - kBtnH - 20;
+    const int textH = renderer.getLineHeight(FIT_BODY_FONT_ID);
+    const struct {
+      const char* label;
+      LocationAction action;
+    } buttons[3] = {
+        {tr(STR_BACK), GoBack},
+        {tr(STR_WEATHER_SETTINGS_SHORT), OpenSettings},
+        {tr(STR_WEATHER_REFRESH), RefreshWeather},
+    };
+    TapTargets::Recorder::Builder targets;
+    for (int i = 0; i < 3; ++i) {
+      const int bx = 24 + i * (btnW + kGap);
+      renderer.drawRoundedRect(bx, btnY, btnW, kBtnH, 2, 10, true);
+      const auto txt = renderer.truncatedText(FIT_BODY_FONT_ID, buttons[i].label, btnW - 12);
+      const int tw = renderer.getTextWidth(FIT_BODY_FONT_ID, txt.c_str());
+      renderer.drawText(FIT_BODY_FONT_ID, bx + (btnW - tw) / 2, btnY + (kBtnH - textH) / 2, txt.c_str());
+      targets.add(bx, btnY, btnW, kBtnH, buttons[i].action);
+    }
+    TapTargets::screenActions().record(targets);
+  }
+#else
   // In LandscapeClockwise the physical bottom buttons, and so their hints, are at the logical left edge.
   drawForecast(UITheme::getInstance().getMetrics().buttonHintsHeight + EDGE);
 
   const auto labels = mappedInput.mapLabels(tr(STR_BACK), tr(STR_WEATHER_SETTINGS_SHORT), tr(STR_WEATHER_REFRESH), "");
   GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
+#endif
 
   if (state == State::FETCHING && showRefreshPopup) {
     // Full weather frame already composed into the write buffer above; overlay the popup on it.
@@ -480,21 +588,38 @@ void WeatherActivity::render(RenderLock&&) {
 //                                   Updated 10:27
 //
 // A compact panel held sideways (Murphy) keeps the top and the days, across the whole width.
-void WeatherActivity::drawForecast(const int left) {
-  const int right = renderer.getScreenWidth() - EDGE;
+void WeatherActivity::drawForecast(const int left, const int bottomReserve) {
+  const int screenWidth = renderer.getScreenWidth();
   const int screenHeight = renderer.getScreenHeight();
-  const int footerTop = screenHeight - renderer.getLineHeight(FOOTNOTE_FONT_ID) - 2;
-  const bool compact = PanelMetrics::isShort(screenHeight);
-  const int splitX = left + (right - left) * (compact ? 50 : 46) / 100;
+  const bool portrait = screenHeight > screenWidth;
+  const int right = screenWidth - (portrait ? left : EDGE);
+  const int footerTop = screenHeight - bottomReserve - renderer.getLineHeight(FOOTNOTE_FONT_ID) - 6;
 
-  const int currentBottom = drawCurrentConditions(left, splitX);
-  const int placeBottom = drawPlaceAndDate(splitX, right, compact ? HEADING_FONT_ID : VALUE_FONT_ID);
-  if (compact) {
-    drawDays(left, right, std::max(currentBottom, placeBottom) + 4);
+  if (portrait) {
+    const int placeBottom = drawPlaceAndDate(left, right, VALUE_FONT_ID);
+    const int currentBottom = drawCurrentConditions(left, right, placeBottom + 16);
+    const int daysBottom = drawDays(left, right, currentBottom + 24);
+    const int bodyTop = daysBottom + 24;
+    const int avail = footerTop - bodyTop;
+    const int detailsHeight = std::min(260, std::max(160, avail * 42 / 100));
+    drawDetails(left, bodyTop, right - left, detailsHeight);
+    const int graphTop = bodyTop + detailsHeight + 16;
+    if (footerTop - graphTop >= 80) {
+      drawHourlyGraph(left, graphTop, right - left, footerTop - graphTop - 8);
+    }
   } else {
-    const int bodyTop = std::max(currentBottom, drawDays(splitX, right, placeBottom + 8)) + 12;
-    drawDetails(left, bodyTop, splitX - left, footerTop - bodyTop);
-    drawHourlyGraph(splitX, bodyTop, right - splitX, footerTop - bodyTop);
+    const bool compact = PanelMetrics::isShort(screenHeight);
+    const int splitX = left + (right - left) * (compact ? 50 : 46) / 100;
+
+    const int currentBottom = drawCurrentConditions(left, splitX);
+    const int placeBottom = drawPlaceAndDate(splitX, right, compact ? HEADING_FONT_ID : VALUE_FONT_ID);
+    if (compact) {
+      drawDays(left, right, std::max(currentBottom, placeBottom) + 4);
+    } else {
+      const int bodyTop = std::max(currentBottom, drawDays(splitX, right, placeBottom + 8)) + 12;
+      drawDetails(left, bodyTop, splitX - left, footerTop - bodyTop);
+      drawHourlyGraph(splitX, bodyTop, right - splitX, footerTop - bodyTop);
+    }
   }
 
   if (weatherData.fetchedAt > 0) {
@@ -507,9 +632,8 @@ void WeatherActivity::drawForecast(const int left) {
 }
 
 // The icon, the temperature as large as the panel takes it, and what it feels like. Returns the bottom.
-int WeatherActivity::drawCurrentConditions(const int left, const int right) {
+int WeatherActivity::drawCurrentConditions(const int left, const int right, const int top) {
   const auto& cur = weatherData.current;
-  const int top = EDGE;
   const int iconScale = heroIconScale();
   const int iconSize = WEATHER_ICON_SIZE * iconScale;
   drawWeatherIcon(renderer, getWeatherIconLarge(getWeatherIconType(cur.weatherCode, cur.isDay)), left, top, iconScale);

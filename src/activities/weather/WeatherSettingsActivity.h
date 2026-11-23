@@ -28,8 +28,11 @@ class WeatherSettingsActivity final : public MenuListActivity {
   void onSettingToggled(int index) override;
 
   void launchCitySearch();
+  void launchAutoDetectLocation();
+  void detectLocationFromIp();
   // Searches for `query` and opens the matches as their own list.
   void showCityResults(const std::string& query);
   void launchLatitudeEntry();
   void launchLongitudeEntry();
+  std::string autoDetectStatus;
 };

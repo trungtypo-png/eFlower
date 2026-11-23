@@ -32,6 +32,13 @@ Custom e-reader firmware built specifically for the **Metalio E-Ink4 Plus**, bas
 - **Haptic Feedback & Hardware Controls**:
   - Unified I2C bus locking (`HalI2cBus` ↔ `freeink::I2cBusLock`) for reliable haptic vibration on touch and physical page-turn keys (`Volume Up` / `Volume Down`).
   - Accurate `Button Actions Overview` for Metalio 4 Plus (with tap-to-exit and `Remap Front Buttons` hidden).
+- **14-bit Frontlight & Accurate Kelvin Color Temperature**:
+  - Upgraded dual-channel YX6016N PWM from `20 kHz / 10-bit` to `2 kHz / 14-bit` (`1,638` active steps within the 10% hardware cap) so every `1%` brightness step (`1%..100%`) and low-brightness color blend is smooth and distinct.
+  - Constant-brightness warm/cool mixing keeps total luminance steady across the color range, with color temperature displayed in accurate Mired-interpolated **Kelvin (`6500K` – `2700K`)** across the quick drawer and Settings.
+- **Touch-Optimized Reader Bars, Portrait Weather & Accurate WPM**:
+  - Doubled height of the swipe-up/down reader menu bars and touch buttons for effortless thumb navigation on the 4.7" panel.
+  - Portrait-native **Weather** dashboard with bottom touch controls (`Back / Settings / Refresh`) and one-tap **Auto-detect Location** via Wi-Fi IP in Weather Settings.
+  - Live `UI Font Size` preview in Settings and calibrated WPM estimation (`130 words/page`, ignoring `< 4 s` skim flips).
 - **Self-Contained Repository**:
   - `freeink-sdk` (including `epdiy` and all Metalio 4 Plus driver/IMU patches) is vendored directly inside this repository — no external submodule setup needed.
 

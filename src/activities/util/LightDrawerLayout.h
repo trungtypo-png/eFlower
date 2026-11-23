@@ -34,6 +34,7 @@ constexpr fui::ActionId ACTION_DARK_MODE = 7;
 struct Model {
   uint8_t brightness = 60;
   uint8_t warmth = 50;
+  uint16_t warmthKelvin = 0;  // when non-zero, shown as "<N>K" instead of "<N>%"
   bool lightOn = false;
   bool dark = false;
   bool hasWarmth = false;
@@ -130,7 +131,11 @@ void build(ScreenT& screen, const Model& model, const Metrics& metrics, const in
   if (model.hasWarmth) {
     fui::SliderRowProps warm;
     warm.label = model.warmthLabel;
-    snprintf(value, sizeof(value), "%u%%", static_cast<unsigned>(model.warmth));
+    if (model.warmthKelvin > 0) {
+      snprintf(value, sizeof(value), "%uK", static_cast<unsigned>(model.warmthKelvin));
+    } else {
+      snprintf(value, sizeof(value), "%u%%", static_cast<unsigned>(model.warmth));
+    }
     warm.value = value;
     warm.sliderValue = model.warmth;
     warm.sliderAction = ACTION_WARMTH;

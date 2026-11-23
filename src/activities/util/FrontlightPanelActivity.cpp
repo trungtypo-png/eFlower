@@ -212,6 +212,7 @@ LightDrawerLayout::Model FrontlightPanelActivity::layoutModel() const {
   LightDrawerLayout::Model model;
   model.brightness = brightness;
   model.warmth = warmth;
+  model.warmthKelvin = HalFrontlight::warmthToKelvin(warmth);
   model.lightOn = lightOn;
   model.dark = DarkModeNow::isDark();
   model.hasWarmth = Frontlight.hasColorTemperature();

@@ -366,6 +366,13 @@ void SettingsActivity::activateIndex(const int index) {
   setting.toggleValue();
   CrossPointSettings::normalizeDependentSettings(SETTINGS);
   SETTINGS.saveToFile();
+  if (setting.valuePtr == &CrossPointSettings::uiFontSize) {
+    RenderLock lock{RenderLock::ExclusiveActivityAccess{}};
+    applyUiFontScale();
+    UITheme::getInstance().reload();
+    resetUi();
+    needsHalfRefresh = true;
+  }
   // Last use of `setting`: a rebuild replaces the row it refers to.
   rebuildRowsIfShownChanged();
   // Repaint: nothing else will. Every other way this list changes asks for an
