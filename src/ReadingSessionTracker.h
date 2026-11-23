@@ -34,8 +34,12 @@ class ReadingSessionTracker {
 
   // Notify of any activity that should accumulate reading time. Typically
   // called from the reader's page-turn path. Safe to call before begin()
-  // (no-op).
-  void onPageTurn();
+  // (no-op). `pageWords` optionally supplies the actual word count on the page
+  // just read; 0 uses the default e-ink page estimate.
+  void onPageTurn(uint16_t pageWords = 0);
+
+  // Calibrated EMA reading speed (WPM, 50..800), or 0 when not yet calibrated.
+  static uint16_t getCalibratedWpm();
 
   // Update the snapshot of the book's progress (0-100). Cached and written
   // out when the session is flushed. Cheap; OK to call on every page turn.
@@ -84,6 +88,9 @@ class ReadingSessionTracker {
   uint64_t accumulatedMs = 0;
 
   uint32_t pagesTurnedThisSession = 0;
+  uint64_t wpmWordsThisSession = 0;
+  uint64_t wpmMsThisSession = 0;
+  uint32_t wpmPagesThisSession = 0;
   uint8_t lastKnownProgress = 0;
 
   // What this sitting read before midnight, recorded already (cutAtMidnight): for the live figures only.

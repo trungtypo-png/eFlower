@@ -2,9 +2,46 @@
 
 #include <Arduino.h>  // millis()
 #include <HalClock.h>
+#include <HalStorage.h>
 #include <Logging.h>
 
+#include <cstdio>
+#include <cstdlib>
+
 #include "ReadingStats.h"
+
+namespace {
+constexpr char kWpmCachePath[] = "/.crosspoint/wpm.txt";
+constexpr uint32_t kDefaultWordsPerPage = 130;
+constexpr uint32_t kMinValidWpm = 50;
+constexpr uint32_t kMaxValidWpm = 800;
+constexpr uint32_t kEmaAlphaPct = 25;  // alpha = 0.25
+
+uint16_t gCachedEmaWpm = 0;
+bool gCachedEmaLoaded = false;
+
+uint16_t loadPersistedWpm() {
+  if (gCachedEmaLoaded) return gCachedEmaWpm;
+  gCachedEmaLoaded = true;
+  if (!Storage.exists(kWpmCachePath)) return 0;
+  const String s = Storage.readFile(kWpmCachePath);
+  const long v = std::strtol(s.c_str(), nullptr, 10);
+  if (v >= static_cast<long>(kMinValidWpm) && v <= static_cast<long>(kMaxValidWpm)) {
+    gCachedEmaWpm = static_cast<uint16_t>(v);
+  }
+  return gCachedEmaWpm;
+}
+
+void savePersistedWpm(const uint16_t wpm) {
+  gCachedEmaWpm = wpm;
+  gCachedEmaLoaded = true;
+  char buf[16];
+  std::snprintf(buf, sizeof(buf), "%u", static_cast<unsigned>(wpm));
+  Storage.writeFile(kWpmCachePath, buf);
+}
+}  // namespace
+
+uint16_t ReadingSessionTracker::getCalibratedWpm() { return loadPersistedWpm(); }
 
 ReadingSessionTracker& globalReadingSessionTracker() {
   static ReadingSessionTracker instance;
@@ -34,19 +71,31 @@ void ReadingSessionTracker::begin(const std::string& docId_, const std::string& 
   lastActivityMs = millis();
   accumulatedMs = 0;
   pagesTurnedThisSession = 0;
+  wpmWordsThisSession = 0;
+  wpmMsThisSession = 0;
+  wpmPagesThisSession = 0;
   lastKnownProgress = 0;
   carriedSeconds = 0;
   carriedPages = 0;
   LOG_DBG("RST", "Session begin doc=%s sync=%d", docId.c_str(), HalClock::isSynced() ? 1 : 0);
 }
 
-void ReadingSessionTracker::onPageTurn() {
+void ReadingSessionTracker::onPageTurn(const uint16_t pageWords) {
   if (!active) return;
   const uint32_t dwellMs = millis() - lastActivityMs;
   flushIdleSinceLastActivity();
-  // Ignore rapid skimming/flipping (< 4 s per page) so page counts and WPM reflect actual reading.
+  // Step 1 (Time Filtering & Clamping): ignore rapid skimming (< 4 s) and idle/AFK gaps (> MAX_IDLE_MS).
   if (dwellMs >= 4000) {
     pagesTurnedThisSession += 1;
+    if (dwellMs <= MAX_IDLE_MS) {
+      const uint32_t words = pageWords > 0 ? pageWords : kDefaultWordsPerPage;
+      const uint64_t pageWpm = (static_cast<uint64_t>(words) * 60000ULL) / dwellMs;
+      if (pageWpm >= kMinValidWpm && pageWpm <= kMaxValidWpm) {
+        wpmWordsThisSession += words;
+        wpmMsThisSession += dwellMs;
+        wpmPagesThisSession += 1;
+      }
+    }
   }
   cutAtMidnight();
 }
@@ -115,6 +164,21 @@ void ReadingSessionTracker::end() {
     }
   }
 
+  // Step 4 (EMA Moving Average across sessions, alpha = 0.25):
+  // Require at least 2 valid reading pages and >= 15 s of clean reading time.
+  if (wpmPagesThisSession >= 2 && wpmMsThisSession >= 15000ULL && wpmWordsThisSession > 0) {
+    const uint32_t sessionWpm = static_cast<uint32_t>((wpmWordsThisSession * 60000ULL) / wpmMsThisSession);
+    if (sessionWpm >= kMinValidWpm && sessionWpm <= kMaxValidWpm) {
+      const uint16_t prevWpm = loadPersistedWpm();
+      const uint16_t nextWpm =
+          prevWpm > 0
+              ? static_cast<uint16_t>((sessionWpm * kEmaAlphaPct + prevWpm * (100u - kEmaAlphaPct) + 50u) / 100u)
+              : static_cast<uint16_t>(sessionWpm);
+      savePersistedWpm(nextWpm);
+      LOG_DBG("RST", "EMA WPM updated: session=%u prev=%u -> %u", sessionWpm, prevWpm, nextWpm);
+    }
+  }
+
   active = false;
   docId.clear();
   title.clear();
@@ -123,6 +187,9 @@ void ReadingSessionTracker::end() {
   lastActivityMs = 0;
   accumulatedMs = 0;
   pagesTurnedThisSession = 0;
+  wpmWordsThisSession = 0;
+  wpmMsThisSession = 0;
+  wpmPagesThisSession = 0;
   lastKnownProgress = 0;
 }
 

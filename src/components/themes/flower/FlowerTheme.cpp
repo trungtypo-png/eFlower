@@ -11,6 +11,7 @@
 #include <string>
 #include <vector>
 
+#include "ReadingSessionTracker.h"
 #include "ReadingStats.h"
 #include "RecentBooksStore.h"
 #include "components/BookProgressPresentation.h"
@@ -186,12 +187,17 @@ HomeStatsData loadHomeStats() {
   }
   out.streakStr = streakBuf;
 
-  // Estimate WPM from pages turned (~130 words per 4.7" e-ink page).
-  // Hide unrealistic values (> 600 WPM from rapid page flipping/testing) instead of clamping to 999.
-  if (summary.totalSeconds >= 60 && summary.totalPagesTurned > 0) {
+  // Prefer calibrated EMA WPM (idle-filtered, 50..800 WPM clamped, alpha=0.25).
+  // Fall back to summary estimate only when within realistic reading range (50..800 WPM).
+  const uint16_t emaWpm = ReadingSessionTracker::getCalibratedWpm();
+  if (emaWpm >= 50 && emaWpm <= 800) {
+    char wpmBuf[16];
+    std::snprintf(wpmBuf, sizeof(wpmBuf), "%u", static_cast<unsigned>(emaWpm));
+    out.wpmStr = wpmBuf;
+  } else if (summary.totalSeconds >= 60 && summary.totalPagesTurned > 0) {
     const uint64_t words = static_cast<uint64_t>(summary.totalPagesTurned) * 130ULL;
     const uint32_t wpm = static_cast<uint32_t>((words * 60ULL) / summary.totalSeconds);
-    if (wpm >= 20 && wpm <= 600) {
+    if (wpm >= 50 && wpm <= 800) {
       char wpmBuf[16];
       std::snprintf(wpmBuf, sizeof(wpmBuf), "%u", static_cast<unsigned>(wpm));
       out.wpmStr = wpmBuf;
