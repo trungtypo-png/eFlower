@@ -9289,6 +9289,23 @@ bool EpubReaderActivity::handleForcedRefresh(const HalDisplay::RefreshMode mode)
 }
 
 #if FREEINK_CAP_AUDIO
+namespace {
+void collectSectionTtsJobs(Section& sec, const int spine, const int startPage, const int maxPages,
+                           const std::string& bookHash, std::vector<TtsEngine::PageJob>& out) {
+  const int saved = sec.currentPage;
+  const int endPage = std::min<int>(sec.pageCount, startPage + maxPages);
+  for (int p = startPage; p < endPage; ++p) {
+    sec.currentPage = p;
+    std::unique_ptr<Page> page = sec.loadPageFromSectionFile();
+    if (!page) continue;
+    std::string text = TtsEngine::extractPageText(*page);
+    if (text.empty()) continue;
+    out.push_back(TtsEngine::PageJob{spine, p, std::move(text), TtsEngine::cachePathFor(bookHash, spine, p)});
+  }
+  sec.currentPage = saved;
+}
+}  // namespace
+
 void EpubReaderActivity::startTtsReading() {
   if (!epub || !section || section->hasActiveBuild()) {
     ttsActive_ = false;
@@ -9299,30 +9316,55 @@ void EpubReaderActivity::startTtsReading() {
   std::vector<TtsEngine::PageJob> jobs;
   {
     RenderLock lock(*this);
-    const int savedPage = section->currentPage;
-    const int endPage = std::min<int>(section->pageCount, savedPage + 12);
-    for (int p = savedPage; p < endPage; ++p) {
-      section->currentPage = p;
-      std::unique_ptr<Page> page = section->loadPageFromSectionFile();
-      if (!page) continue;
-      std::string text = TtsEngine::extractPageText(*page);
-      if (text.empty()) continue;
-      jobs.push_back(TtsEngine::PageJob{currentSpineIndex, p, std::move(text),
-                                        TtsEngine::cachePathFor(bookHash, currentSpineIndex, p)});
+    collectSectionTtsJobs(*section, currentSpineIndex, section->currentPage, 60, bookHash, jobs);
+    if (currentSpineIndex + 1 < epub->getSpineItemsCount()) {
+      Section nextSec(epub, currentSpineIndex + 1, renderer);
+      if (nextSec.loadSectionFile(makeSectionBuildParams())) {
+        collectSectionTtsJobs(nextSec, currentSpineIndex + 1, 0, 60, bookHash, jobs);
+      }
     }
-    section->currentPage = savedPage;
   }
   if (jobs.empty()) {
     ttsActive_ = false;
     return;
   }
   ttsPendingResume_ = false;
+  ttsPageTurnPending_ = false;
   ttsActive_ = TtsEngine::getInstance().startPlayback(bookHash, currentSpineIndex, std::move(jobs));
+}
+
+void EpubReaderActivity::continueTtsOnCurrentPage() {
+  if (!epub || !section || section->hasActiveBuild()) {
+    ttsActive_ = false;
+    return;
+  }
+  TTS_SETTINGS.ensureLoaded();
+  const std::string bookHash = TtsEngine::hashStringHex(epub->getPath());
+  std::vector<TtsEngine::PageJob> jobs;
+  {
+    RenderLock lock(*this);
+    collectSectionTtsJobs(*section, currentSpineIndex, section->currentPage, 60, bookHash, jobs);
+    if (currentSpineIndex + 1 < epub->getSpineItemsCount()) {
+      Section nextSec(epub, currentSpineIndex + 1, renderer);
+      if (nextSec.loadSectionFile(makeSectionBuildParams())) {
+        collectSectionTtsJobs(nextSec, currentSpineIndex + 1, 0, 60, bookHash, jobs);
+      }
+    }
+  }
+  if (jobs.empty()) {
+    ttsActive_ = false;
+    return;
+  }
+  ttsPendingResume_ = false;
+  ttsPageTurnPending_ = false;
+  const std::string nextPath = jobs[0].cachePath;
+  ttsActive_ = TtsEngine::getInstance().advanceToPage(bookHash, currentSpineIndex, nextPath, std::move(jobs));
 }
 
 void EpubReaderActivity::stopTtsReading() {
   ttsActive_ = false;
   ttsPendingResume_ = false;
+  ttsPageTurnPending_ = false;
   TtsEngine::getInstance().stop();
 }
 
@@ -9333,18 +9375,13 @@ void EpubReaderActivity::prefetchTtsChapter() {
   std::vector<TtsEngine::PageJob> jobs;
   {
     RenderLock lock(*this);
-    const int savedPage = section->currentPage;
-    const int endPage = std::min<int>(section->pageCount, savedPage + 80);
-    for (int p = savedPage; p < endPage; ++p) {
-      section->currentPage = p;
-      std::unique_ptr<Page> page = section->loadPageFromSectionFile();
-      if (!page) continue;
-      std::string text = TtsEngine::extractPageText(*page);
-      if (text.empty()) continue;
-      jobs.push_back(TtsEngine::PageJob{currentSpineIndex, p, std::move(text),
-                                        TtsEngine::cachePathFor(bookHash, currentSpineIndex, p)});
+    collectSectionTtsJobs(*section, currentSpineIndex, section->currentPage, 60, bookHash, jobs);
+    if (currentSpineIndex + 1 < epub->getSpineItemsCount()) {
+      Section nextSec(epub, currentSpineIndex + 1, renderer);
+      if (nextSec.loadSectionFile(makeSectionBuildParams())) {
+        collectSectionTtsJobs(nextSec, currentSpineIndex + 1, 0, 60, bookHash, jobs);
+      }
     }
-    section->currentPage = savedPage;
   }
   if (!jobs.empty()) {
     TtsEngine::getInstance().prefetchOffline(bookHash, currentSpineIndex, std::move(jobs));
@@ -9378,21 +9415,26 @@ void EpubReaderActivity::serviceTts() {
   if (!ttsActive_) return;
   if (ttsPendingResume_) {
     if (section && !section->hasActiveBuild() && !RenderLock::peek()) {
-      startTtsReading();
+      continueTtsOnCurrentPage();
     }
     return;
   }
   auto& tts = TtsEngine::getInstance();
   tts.tick();
   if (tts.takePageFinished()) {
+    ttsPageTurnPending_ = true;
+  }
+  if (ttsPageTurnPending_) {
     if (!TTS_SETTINGS.getAutoPageTurn()) {
+      ttsPageTurnPending_ = false;
       ttsActive_ = false;
       return;
     }
     if (!RenderLock::peek() && section) {
+      ttsPageTurnPending_ = false;
       pageTurn(true);
       if (section && !section->hasActiveBuild()) {
-        startTtsReading();
+        continueTtsOnCurrentPage();
       } else {
         ttsPendingResume_ = true;
       }

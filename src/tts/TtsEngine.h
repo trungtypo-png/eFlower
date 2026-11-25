@@ -41,6 +41,11 @@ class TtsEngine {
   // prefetches any missing pages in `jobs` in one Wi-Fi burst, then turns Wi-Fi OFF.
   bool startPlayback(const std::string& bookHash, int currentSpine, std::vector<PageJob> jobs);
 
+  // Advances playback seamlessly to nextCachePath without tearing down an active prefetch
+  // burst that already has it queued; falls back to startPlayback() otherwise.
+  bool advanceToPage(const std::string& bookHash, int currentSpine, const std::string& nextCachePath,
+                     std::vector<PageJob> fallbackJobs);
+
   // Downloads missing pages in `jobs` to SD cache without starting playback.
   bool prefetchOffline(const std::string& bookHash, int currentSpine, std::vector<PageJob> jobs);
 
@@ -88,5 +93,6 @@ class TtsEngine {
   bool wasPlaying_ = false;
 
   std::string activeFirstPath_;
+  std::vector<std::string> inFlightPaths_;
   std::string statusText_;
 };

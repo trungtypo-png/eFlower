@@ -1493,10 +1493,12 @@ class EpubReaderActivity final : public Activity {
  private:
   bool ttsActive_ = false;
   bool ttsPendingResume_ = false;
+  bool ttsPageTurnPending_ = false;
   unsigned long volumePopupHideAtMs_ = 0;
   bool volumeDirty_ = false;
   void adjustTtsVolume(int delta);
   void startTtsReading();
+  void continueTtsOnCurrentPage();
   void stopTtsReading();
   void prefetchTtsChapter();
   void serviceTts();

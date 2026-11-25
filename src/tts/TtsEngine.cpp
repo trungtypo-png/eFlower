@@ -239,7 +239,10 @@ bool TtsEngine::startPlayback(const std::string& bookHash, const int currentSpin
     return false;
   }
 
-  activeFirstPath_ = firstPath;
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    activeFirstPath_ = firstPath;
+  }
   pageFinished_ = false;
   firstPageReady_ = false;
   active_ = true;
@@ -264,6 +267,81 @@ bool TtsEngine::startPlayback(const std::string& bookHash, const int currentSpin
     launchPrefetch(std::move(missing), firstCached ? std::string() : firstPath);
   }
   return true;
+}
+
+bool TtsEngine::advanceToPage(const std::string& bookHash, const int currentSpine, const std::string& nextCachePath,
+                              std::vector<PageJob> fallbackJobs) {
+  pruneRollingChapters(bookHash, currentSpine);
+  enforceMaxStorage(bookHash, currentSpine);
+
+  if (!ensureAudioRoute()) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    statusText_ = "Audio route failed";
+    return false;
+  }
+
+  if (isValidWavFile(nextCachePath)) {
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      activeFirstPath_ = nextCachePath;
+    }
+    pageFinished_ = false;
+    firstPageReady_ = false;
+    waitingForFirstPage_ = false;
+    active_ = true;
+    if (!startAudioFile(nextCachePath)) {
+      active_ = false;
+      return false;
+    }
+    if (!prefetching_.load() && !TTS_SETTINGS.getServerUrl().empty()) {
+      std::vector<PageJob> missing;
+      for (const auto& j : fallbackJobs) {
+        if (!isValidWavFile(j.cachePath)) missing.push_back(j);
+      }
+      if (!missing.empty()) {
+        launchPrefetch(std::move(missing), std::string());
+      }
+    }
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      statusText_ = prefetching_.load() ? "Playing + prefetching..." : "Playing (cached)";
+    }
+    return true;
+  }
+
+  bool queuedInFlight = false;
+  if (prefetching_.load()) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    for (const auto& p : inFlightPaths_) {
+      if (p == nextCachePath) {
+        queuedInFlight = true;
+        break;
+      }
+    }
+    if (queuedInFlight) {
+      activeFirstPath_ = nextCachePath;
+      statusText_ = "Waiting for next page...";
+    }
+  }
+
+  if (queuedInFlight) {
+    pageFinished_ = false;
+    firstPageReady_ = false;
+    waitingForFirstPage_ = true;
+    active_ = true;
+    if (isValidWavFile(nextCachePath)) {
+      waitingForFirstPage_ = false;
+      if (!startAudioFile(nextCachePath)) {
+        active_ = false;
+        return false;
+      }
+      std::lock_guard<std::mutex> lock(mutex_);
+      statusText_ = prefetching_.load() ? "Playing + prefetching..." : "Playing (cached)";
+    }
+    return true;
+  }
+
+  return startPlayback(bookHash, currentSpine, std::move(fallbackJobs));
 }
 
 bool TtsEngine::prefetchOffline(const std::string& bookHash, const int currentSpine, std::vector<PageJob> jobs) {
@@ -297,18 +375,32 @@ bool TtsEngine::speakTestText(const std::string& text) {
 bool TtsEngine::launchPrefetch(std::vector<PageJob> jobs, std::string firstPlayPath) {
   stopPrefetchTask();
   stopRequested_ = false;
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    inFlightPaths_.clear();
+    inFlightPaths_.reserve(jobs.size());
+    for (const auto& j : jobs) {
+      inFlightPaths_.push_back(j.cachePath);
+    }
+  }
   struct TaskArgs {
     TtsEngine* self;
     std::vector<PageJob> jobs;
     std::string firstPlayPath;
   };
   auto* args = new (std::nothrow) TaskArgs{this, std::move(jobs), std::move(firstPlayPath)};
-  if (!args) return false;
+  if (!args) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    inFlightPaths_.clear();
+    return false;
+  }
   prefetching_ = true;
   if (xTaskCreatePinnedToCore(prefetchTaskEntry, "tts_prefetch", 8192, args, 2, &prefetchTask_, 0) != pdPASS) {
     delete args;
     prefetching_ = false;
     prefetchTask_ = nullptr;
+    std::lock_guard<std::mutex> lock(mutex_);
+    inFlightPaths_.clear();
     return false;
   }
   return true;
@@ -411,11 +503,15 @@ void TtsEngine::runPrefetchTask(std::vector<PageJob> jobs) {
   }
 
   size_t doneCount = 0;
+  auto isTargetFirst = [&](const std::string& path) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return path == activeFirstPath_;
+  };
   for (const auto& job : jobs) {
     if (stopRequested_) break;
     if (job.text.empty()) continue;
     if (isValidWavFile(job.cachePath)) {
-      if (waitingForFirstPage_ && job.cachePath == activeFirstPath_) firstPageReady_ = true;
+      if (waitingForFirstPage_ && isTargetFirst(job.cachePath)) firstPageReady_ = true;
       ++doneCount;
       continue;
     }
@@ -435,7 +531,7 @@ void TtsEngine::runPrefetchTask(std::vector<PageJob> jobs) {
     size_t totalBytes = 0;
     bool headerOk = true;
     int status = -1;
-    for (int attempt = 0; attempt < 2 && !stopRequested_; ++attempt) {
+    for (int attempt = 0; attempt < 3 && !stopRequested_; ++attempt) {
       HalFile outFile = Storage.open(tmpPath.c_str(), O_RDWR | O_CREAT | O_TRUNC);
       if (!outFile) {
         LOG_ERR("TTS", "Failed to open %s", tmpPath.c_str());
@@ -450,18 +546,22 @@ void TtsEngine::runPrefetchTask(std::vector<PageJob> jobs) {
         for (size_t i = 0; i < 4 && totalBytes + i < 4 && i < len; ++i) {
           firstFour[totalBytes + i] = data[i];
         }
-        const size_t written = outFile.write(data, len);
-        totalBytes += written;
-        if (totalBytes >= 4 && memcmp(firstFour, "RIFF", 4) != 0) headerOk = false;
-        return written == len && headerOk;
+        totalBytes += len;
+        if (totalBytes >= 4 && memcmp(firstFour, "RIFF", 4) != 0) {
+          headerOk = false;
+          // Drain error body cleanly so http.post() returns the real HTTP status (not ERR_ABORTED).
+          return true;
+        }
+        if (!headerOk) return true;
+        return outFile.write(data, len) == len;
       });
       outFile.close();
       if (status == 200 && headerOk && totalBytes > 44) break;
       Storage.remove(tmpPath.c_str());
       http.close();
-      if (attempt == 0 && (status < 0 || status >= 500) && !stopRequested_) {
-        LOG_INF("TTS", "Retrying HTTP %d for %s", status, job.cachePath.c_str());
-        vTaskDelay(pdMS_TO_TICKS(400));
+      if (attempt < 2 && (status < 0 || status >= 500 || !headerOk) && !stopRequested_) {
+        LOG_INF("TTS", "Retrying HTTP %d (%d/3) for %s", status, attempt + 1, job.cachePath.c_str());
+        vTaskDelay(pdMS_TO_TICKS(attempt == 0 ? 600 : 1200));
         continue;
       }
       break;
@@ -471,7 +571,7 @@ void TtsEngine::runPrefetchTask(std::vector<PageJob> jobs) {
       Storage.remove(job.cachePath.c_str());
       if (Storage.rename(tmpPath.c_str(), job.cachePath.c_str())) {
         ++doneCount;
-        if (waitingForFirstPage_ && job.cachePath == activeFirstPath_) {
+        if (waitingForFirstPage_ && isTargetFirst(job.cachePath)) {
           firstPageReady_ = true;
         }
         std::lock_guard<std::mutex> lock(mutex_);
@@ -485,7 +585,7 @@ void TtsEngine::runPrefetchTask(std::vector<PageJob> jobs) {
     } else {
       Storage.remove(tmpPath.c_str());
       LOG_ERR("TTS", "HTTP %d bytes=%u for %s", status, static_cast<unsigned>(totalBytes), job.cachePath.c_str());
-      if (waitingForFirstPage_ && job.cachePath == activeFirstPath_) {
+      if (waitingForFirstPage_ && isTargetFirst(job.cachePath)) {
         std::lock_guard<std::mutex> lock(mutex_);
         char msg[48];
         snprintf(msg, sizeof(msg), "TTS HTTP error (%d)", status);
@@ -497,6 +597,10 @@ void TtsEngine::runPrefetchTask(std::vector<PageJob> jobs) {
     }
   }
 
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    inFlightPaths_.clear();
+  }
   http.close();
   if (broughtUpWifi) {
     HalClock::wifiOff(/*skipNtpSync=*/true);
@@ -509,7 +613,12 @@ void TtsEngine::tick() {
   if (firstPageReady_.exchange(false)) {
     waitingForFirstPage_ = false;
     if (!stopRequested_ && active_) {
-      if (!startAudioFile(activeFirstPath_)) {
+      std::string pathToPlay;
+      {
+        std::lock_guard<std::mutex> lock(mutex_);
+        pathToPlay = activeFirstPath_;
+      }
+      if (!startAudioFile(pathToPlay)) {
         active_ = false;
         std::lock_guard<std::mutex> lock(mutex_);
         statusText_ = "Audio decode error";
