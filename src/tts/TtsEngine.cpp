@@ -126,19 +126,16 @@ std::string TtsEngine::cachePathFor(const std::string& bookHash, const int spine
   return cachePathForChunk(bookHash, spine, page, 0);
 }
 
-std::string TtsEngine::cachePathForChunk(const std::string& bookHash, const int spine, const int page, const int chunk) {
+std::string TtsEngine::cachePathForChunk(const std::string& bookHash, const int spine, const int page, const int chunk,
+                                         const std::string& chunkText) {
   TTS_SETTINGS.ensureLoaded();
   const std::string cfgSig = TTS_SETTINGS.getVoice() + "|" + TTS_SETTINGS.getSpeedString() + "|e" +
                              std::to_string(TTS_SETTINGS.getEmotionLevel()) + "|s" + TTS_SETTINGS.getSceneToneString() +
-                             "|v" + TTS_SETTINGS.getVoiceVarianceString();
+                             "|v" + TTS_SETTINGS.getVoiceVarianceString() + "|v2|" + chunkText;
   const std::string cfgHex = formatHex32(fnv1a32(cfgSig));
   char buf[160];
-  if (chunk <= 0) {
-    snprintf(buf, sizeof(buf), "%s/%s/ch_%d/p%d_%s.wav", kTtsCacheRoot, bookHash.c_str(), spine, page, cfgHex.c_str());
-  } else {
-    snprintf(buf, sizeof(buf), "%s/%s/ch_%d/p%d_c%d_%s.wav", kTtsCacheRoot, bookHash.c_str(), spine, page, chunk,
-             cfgHex.c_str());
-  }
+  snprintf(buf, sizeof(buf), "%s/%s/ch_%d/p%d_c%d_%s.wav", kTtsCacheRoot, bookHash.c_str(), spine, page,
+           chunk < 0 ? 0 : chunk, cfgHex.c_str());
   return std::string(buf);
 }
 
@@ -192,7 +189,7 @@ std::vector<std::string> TtsEngine::splitTextChunks(const std::string& text, con
         const char next = (i < n) ? text[i] : ' ';
         if ((prev == '.' || prev == '!' || prev == '?' || prev == ';' || prev == ':' || prev == '\n') &&
             (next == ' ' || next == '\n' || next == '"' || next == '\'')) {
-          strongBreak = i;
+          strongBreak = (next == '"' || next == '\'') ? (i + 1) : i;
         } else if ((prev == ',' && next == ' ') || prev == ' ') {
           softBreak = i;
         }
@@ -332,7 +329,7 @@ bool TtsEngine::isPageCached(const std::string& bookHash, const int spine, const
                              const std::string& pageText) const {
   const auto chunks = splitTextChunks(pageText, 220);
   if (chunks.empty()) return false;
-  return isValidWavFile(cachePathForChunk(bookHash, spine, page, 0));
+  return isValidWavFile(cachePathForChunk(bookHash, spine, page, 0, chunks[0]));
 }
 
 std::vector<TtsEngine::PageJob> TtsEngine::expandJobsToChunks(const std::string& bookHash,
@@ -342,9 +339,9 @@ std::vector<TtsEngine::PageJob> TtsEngine::expandJobsToChunks(const std::string&
   for (const auto& pj : pageJobs) {
     const auto chunks = splitTextChunks(pj.text, 220);
     for (size_t c = 0; c < chunks.size(); ++c) {
-      expanded.push_back(
-          PageJob{pj.spine, pj.page, chunks[c], cachePathForChunk(bookHash, pj.spine, pj.page, static_cast<int>(c)),
-                  bookHash});
+      expanded.push_back(PageJob{pj.spine, pj.page, chunks[c],
+                                 cachePathForChunk(bookHash, pj.spine, pj.page, static_cast<int>(c), chunks[c]),
+                                 bookHash});
     }
   }
   return expanded;
@@ -469,7 +466,7 @@ bool TtsEngine::advanceToPage(const std::string& bookHash, const int currentSpin
   std::vector<std::string> pageChunkPaths;
   pageChunkPaths.reserve(chunks.size());
   for (size_t c = 0; c < chunks.size(); ++c) {
-    pageChunkPaths.push_back(cachePathForChunk(bookHash, currentSpine, currentPage, static_cast<int>(c)));
+    pageChunkPaths.push_back(cachePathForChunk(bookHash, currentSpine, currentPage, static_cast<int>(c), chunks[c]));
   }
 
   const std::string& nextCachePath = pageChunkPaths[0];
@@ -741,6 +738,12 @@ void TtsEngine::runPrefetchTask(std::vector<PageJob> jobs) {
     std::lock_guard<std::mutex> lock(mutex_);
     return path == activeFirstPath_;
   };
+  auto markReadyIfTarget = [&](const std::string& path) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (waitingForFirstPage_ && activeFirstPath_ == path) {
+      firstPageReady_ = true;
+    }
+  };
   auto removeInFlight = [&](const std::string& path) {
     std::lock_guard<std::mutex> lock(mutex_);
     inFlightPaths_.erase(std::remove(inFlightPaths_.begin(), inFlightPaths_.end(), path), inFlightPaths_.end());
@@ -757,7 +760,7 @@ void TtsEngine::runPrefetchTask(std::vector<PageJob> jobs) {
       continue;
     }
     if (isValidWavFile(job.cachePath)) {
-      if (waitingForFirstPage_ && isTargetFirst(job.cachePath)) firstPageReady_ = true;
+      markReadyIfTarget(job.cachePath);
       ++doneCount;
       removeInFlight(job.cachePath);
       continue;
@@ -839,9 +842,7 @@ void TtsEngine::runPrefetchTask(std::vector<PageJob> jobs) {
       Storage.remove(job.cachePath.c_str());
       if (Storage.rename(tmpPath.c_str(), job.cachePath.c_str())) {
         ++doneCount;
-        if (waitingForFirstPage_ && isTargetFirst(job.cachePath)) {
-          firstPageReady_ = true;
-        }
+        markReadyIfTarget(job.cachePath);
         if (!active_) {
           std::lock_guard<std::mutex> lock(mutex_);
           char msg[48];
@@ -900,14 +901,19 @@ void TtsEngine::runPrefetchTask(std::vector<PageJob> jobs) {
     std::string targetPath;
     {
       std::lock_guard<std::mutex> lock(mutex_);
-      targetPath = activeFirstPath_;
+      if (waitingForFirstPage_) targetPath = activeFirstPath_;
     }
     if (!targetPath.empty() && isValidWavFile(targetPath)) {
-      firstPageReady_ = true;
-    } else {
-      waitingForFirstPage_ = false;
-      active_ = false;
-      setStatus(Phase::Error, "TTS: Lỗi tải giọng đọc");
+      markReadyIfTarget(targetPath);
+    } else if (!targetPath.empty()) {
+      std::lock_guard<std::mutex> lock(mutex_);
+      if (waitingForFirstPage_ && activeFirstPath_ == targetPath) {
+        waitingForFirstPage_ = false;
+        active_ = false;
+        statusText_ = "TTS: Lỗi tải giọng đọc";
+        phase_.store(Phase::Error);
+        statusSeq_.fetch_add(1);
+      }
     }
   }
   if (!stopRequested_ && doneCount > 0) {
@@ -932,20 +938,21 @@ void TtsEngine::runPrefetchTask(std::vector<PageJob> jobs) {
 }
 
 void TtsEngine::tick() {
-  if (firstPageReady_.exchange(false)) {
-    waitingForFirstPage_ = false;
-    if (!stopRequested_ && active_) {
-      std::string pathToPlay;
-      {
-        std::lock_guard<std::mutex> lock(mutex_);
-        pathToPlay = activeFirstPath_;
-      }
-      if (!startAudioFile(pathToPlay)) {
-        active_ = false;
-        setStatus(Phase::Error, "TTS: Lỗi phát audio");
-      } else {
-        setStatus(Phase::Playing, "TTS: Đang đọc...");
-      }
+  std::string pathToPlay;
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (waitingForFirstPage_ && firstPageReady_) {
+      firstPageReady_ = false;
+      waitingForFirstPage_ = false;
+      pathToPlay = activeFirstPath_;
+    }
+  }
+  if (!pathToPlay.empty() && !stopRequested_ && active_) {
+    if (!startAudioFile(pathToPlay)) {
+      active_ = false;
+      setStatus(Phase::Error, "TTS: Lỗi phát audio");
+    } else {
+      setStatus(Phase::Playing, "TTS: Đang đọc...");
     }
   }
 
@@ -1001,13 +1008,17 @@ void TtsEngine::tick() {
         }
         if (inFlight) {
           activeFirstPath_ = nextChunkPath;
+          firstPageReady_ = false;
+          waitingForFirstPage_ = true;
         }
       }
       if (inFlight) {
-        waitingForFirstPage_ = true;
         setStatus(Phase::LoadingAudio, "TTS: Đang tải đoạn tiếp...");
         if (isValidWavFile(nextChunkPath)) {
-          firstPageReady_ = true;
+          std::lock_guard<std::mutex> lock(mutex_);
+          if (waitingForFirstPage_ && activeFirstPath_ == nextChunkPath) {
+            firstPageReady_ = true;
+          }
         }
         wasPlaying_ = false;
         return;

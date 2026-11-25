@@ -35,7 +35,8 @@ class TtsEngine {
   static std::string hashStringHex(const std::string& input);
   static std::string deviceId();
   static std::string cachePathFor(const std::string& bookHash, int spine, int page);
-  static std::string cachePathForChunk(const std::string& bookHash, int spine, int page, int chunk);
+  static std::string cachePathForChunk(const std::string& bookHash, int spine, int page, int chunk,
+                                       const std::string& chunkText = "");
   static std::vector<std::string> splitTextChunks(const std::string& text, size_t maxChars = 220);
 
   // Ensures BH1098G is in the configured mode (Speaker Mode 1 or BT TX Mode 2) and reconnects
