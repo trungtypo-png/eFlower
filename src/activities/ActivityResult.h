@@ -145,7 +145,8 @@ struct ReaderBarsResult {
     Orientation,
     SyncPull,
     SyncPush,
-    Light
+    Light,
+    Tts
   };
   Action action = Action::None;
   // Action::Orientation: the one chosen, a CrossPointSettings::ORIENTATION.

@@ -15,6 +15,9 @@
 #include "components/themes/HeaderLayout.h"
 #include "components/themes/PanelMetrics.h"
 #include "fontIds.h"
+#if FREEINK_CAP_AUDIO
+#include "tts/TtsEngine.h"
+#endif
 
 namespace fui = freeink::ui;
 
@@ -137,6 +140,9 @@ void EpubReaderMenuActivity::buildMenuItems(bool hasFootnotes, bool hasStarredPa
   visibleTabs[visibleTabCount++] = MenuTab::Tools;
 
   navigationItems.push_back(SettingInfo::Action(StrId::STR_SELECT_CHAPTER, SettingAction::None));
+#if FREEINK_CAP_AUDIO
+  navigationItems.push_back(SettingInfo::Action(StrId::STR_TTS_READ_ALOUD, SettingAction::None));
+#endif
   navigationItems.push_back(SettingInfo::Action(StrId::STR_GO_TO_PERCENT, SettingAction::None));
   if (hasPrintedPages) {
     navigationItems.push_back(SettingInfo::Action(StrId::STR_GO_TO_PRINTED_PAGE, SettingAction::None));
@@ -627,6 +633,12 @@ std::string EpubReaderMenuActivity::getItemValueString(int index) const {
   if (item.nameId == StrId::STR_STAR_PAGE) {
     return currentPageStarred ? std::string(tr(STR_STATE_ON)) : std::string(tr(STR_STATE_OFF));
   }
+
+#if FREEINK_CAP_AUDIO
+  if (item.nameId == StrId::STR_TTS_READ_ALOUD) {
+    return TtsEngine::getInstance().isActive() ? std::string(tr(STR_STATE_ON)) : std::string(tr(STR_STATE_OFF));
+  }
+#endif
 
   if (item.type == SettingType::ACTION) {
     return {};

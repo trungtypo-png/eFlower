@@ -58,6 +58,7 @@ enum class Button : uint8_t {
   LandscapeCcw,
   AutoRotate,
   Light,
+  Tts,
 };
 
 enum class Tab : uint8_t { Navigation, Progress, Layout, Orientation, More, Count };
@@ -97,6 +98,8 @@ struct Model {
   const char* title = nullptr;
   bool starred = false;
   bool showLight = false;
+  bool showTts = false;
+  bool ttsActive = false;
   Panel panel = Panel::None;
   Focus focus = Focus::None;
   Tab focusedTab = Tab::Navigation;  // the tab under the cursor while focus is Tabs
@@ -334,8 +337,9 @@ void build(ScreenT& screen, const Model& model, const Metrics& metrics, const fu
     target.fill(top, white);
     target.fill(fui::Rect{top.x, static_cast<int16_t>(top.bottom() - metrics.rule), top.width, metrics.rule}, black);
     // The title between the two buttons: a tap there opens the book's details. Inverted under the keys' cursor.
+    const int rightSlots = 1 + (model.showLight ? 1 : 0) + (model.showTts ? 1 : 0);
     const fui::Rect title{static_cast<int16_t>(top.x + metrics.topBar), top.y,
-                          static_cast<int16_t>(top.width - (model.showLight ? 3 : 2) * metrics.topBar),
+                          static_cast<int16_t>(top.width - (1 + rightSlots) * metrics.topBar),
                           static_cast<int16_t>(metrics.topBar - metrics.rule)};
     const bool titleFocused = model.focus == Focus::Title;
     if (titleFocused) target.fill(title.inset(fui::Insets{4, 0, 4, 0}), black, 8);
@@ -351,9 +355,17 @@ void build(ScreenT& screen, const Model& model, const Metrics& metrics, const fu
     iconButton(screen, fui::Rect{static_cast<int16_t>(top.right() - theme.spaceSm - square), squareY, square, square},
                model.starred ? icon_star_filled_32 : icon_star_32, Button::Star, model.focus == Focus::Star);
     if (model.showLight) {
-      iconButton(screen, fui::Rect{static_cast<int16_t>(top.right() - metrics.topBar - theme.spaceSm - square),
-                                  squareY, square, square},
+      iconButton(screen,
+                 fui::Rect{static_cast<int16_t>(top.right() - metrics.topBar - theme.spaceSm - square), squareY, square,
+                           square},
                  icon_sun_32, Button::Light, false);
+    }
+    if (model.showTts) {
+      const int ttsSlot = model.showLight ? 2 : 1;
+      textButton(screen,
+                 fui::Rect{static_cast<int16_t>(top.right() - ttsSlot * metrics.topBar - theme.spaceSm - square),
+                           squareY, square, square},
+                 model.ttsActive ? "STOP" : "TTS", Button::Tts, model.ttsActive);
     }
   }
 

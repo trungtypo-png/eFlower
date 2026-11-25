@@ -63,8 +63,8 @@ void ReaderBarsController::begin(const bool touch, const bool fontWaits) {
 #else
   const int16_t barTabHeight = ListTabBar::HEIGHT;
 #endif
-  metrics = ReaderBarsLayout::metricsFor(uiTarget, uiThemeTokens(uiTarget), barTabHeight, touch, area.width,
-                                         area.height);
+  metrics =
+      ReaderBarsLayout::metricsFor(uiTarget, uiThemeTokens(uiTarget), barTabHeight, touch, area.width, area.height);
 #if FREEINK_DEVICE_METALIO_EINK4_PLUS
   metrics.topBar = static_cast<int16_t>(std::max<int>(metrics.topBar, 112));
   metrics.row = static_cast<int16_t>(metrics.row * 3 / 2);
@@ -114,6 +114,10 @@ ReaderBarsLayout::Model ReaderBarsController::model() const {
   model.starred = starred;
 #if FREEINK_DEVICE_METALIO_EINK4_PLUS
   model.showLight = Frontlight.present();
+#endif
+#if FREEINK_CAP_AUDIO
+  model.showTts = true;
+  model.ttsActive = info.ttsActive;
 #endif
   model.panel = panel;
   model.focus = focus;
@@ -381,6 +385,9 @@ void ReaderBarsController::pressButton(const Button button) {
       return;
     case Button::Light:
       close(ReaderBarsResult::Action::Light);
+      return;
+    case Button::Tts:
+      close(ReaderBarsResult::Action::Tts);
       return;
     case Button::PrevChapter:
       close(ReaderBarsResult::Action::PrevChapter);

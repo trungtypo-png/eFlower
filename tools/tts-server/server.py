@@ -125,8 +125,21 @@ async def synthesize_wav(text: str, voice: str, rate: str, fmt: str, dest_path: 
         mp3_parts: list[Path] = []
         for idx, chunk in enumerate(chunks):
             part = tmp / f"part_{idx:03d}.mp3"
-            communicate = edge_tts.Communicate(text=chunk, voice=voice, rate=rate)
-            await communicate.save(str(part))
+            last_err: Exception | None = None
+            for attempt in range(3):
+                try:
+                    part.unlink(missing_ok=True)
+                    communicate = edge_tts.Communicate(text=chunk, voice=voice, rate=rate)
+                    await asyncio.wait_for(communicate.save(str(part)), timeout=20.0)
+                    if part.exists() and part.stat().st_size > 0:
+                        last_err = None
+                        break
+                except Exception as exc:
+                    last_err = exc
+                    log.warning("edge-tts attempt %d/3 failed (%s)", attempt + 1, exc)
+                    await asyncio.sleep(0.8)
+            if last_err is not None:
+                raise last_err
             mp3_parts.append(part)
 
         wav_tmp = CACHE_DIR / f".{dest_path.name}.{os.getpid()}.tmp"

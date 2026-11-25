@@ -58,6 +58,7 @@ class ReaderBarsController final : private UiAppHost {
     // Orientation offers Auto-Rotate (the board has an IMU), and whether it is on.
     bool hasAutoRotate = false;
     bool autoRotate = false;
+    bool ttsActive = false;
   };
 
   // What one input pass asks of the host: nothing, a redraw, the Layout tab's values applied, or the bars gone,

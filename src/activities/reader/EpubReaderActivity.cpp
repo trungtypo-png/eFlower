@@ -8434,6 +8434,9 @@ void EpubReaderActivity::openReaderBars() {
   info.hasAutoRotate = HalCapabilities::hasTiltSensor();
   info.autoRotate = SETTINGS.autoRotate != 0;
   info.orientation = SETTINGS.orientation;
+#if FREEINK_CAP_AUDIO
+  info.ttsActive = ttsActive_;
+#endif
   // The time spent in the book: what the history holds, and the session under way, which lands there only when the
   // reader closes.
   {
@@ -8710,6 +8713,16 @@ void EpubReaderActivity::onReaderBarsClosed(const ActivityResult& result) {
 #if CP_TOUCH_UI
       activityManager.openLightPanel();
 #endif
+      return;
+    case ReaderBarsResult::Action::Tts:
+#if FREEINK_CAP_AUDIO
+      if (ttsActive_) {
+        stopTtsReading();
+      } else {
+        startTtsReading();
+      }
+#endif
+      requestUpdate();
       return;
   }
 }

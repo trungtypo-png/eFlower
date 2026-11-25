@@ -403,7 +403,7 @@ void TtsEngine::runPrefetchTask(std::vector<PageJob> jobs) {
   const std::string rate = TTS_SETTINGS.getRateString();
 
   crosspoint::SecureHttpClient http;
-  http.setTimeout(30000);
+  http.setTimeout(45000);
   http.setAllowInsecureFallback(true);
   http.addHeader("Content-Type", "application/json");
   if (!apiKey.empty()) {
@@ -432,27 +432,40 @@ void TtsEngine::runPrefetchTask(std::vector<PageJob> jobs) {
     std::string payload;
     serializeJson(doc, payload);
 
-    HalFile outFile = Storage.open(tmpPath.c_str(), O_RDWR | O_CREAT | O_TRUNC);
-    if (!outFile) {
-      LOG_ERR("TTS", "Failed to open %s", tmpPath.c_str());
-      continue;
-    }
-
     size_t totalBytes = 0;
     bool headerOk = true;
-    uint8_t firstFour[4] = {};
-    const int status = http.post(baseUrl + "/tts", payload, [&](const uint8_t* data, size_t len) -> bool {
-      if (stopRequested_) return false;
-      if (len == 0) return true;
-      for (size_t i = 0; i < 4 && totalBytes + i < 4 && i < len; ++i) {
-        firstFour[totalBytes + i] = data[i];
+    int status = -1;
+    for (int attempt = 0; attempt < 2 && !stopRequested_; ++attempt) {
+      HalFile outFile = Storage.open(tmpPath.c_str(), O_RDWR | O_CREAT | O_TRUNC);
+      if (!outFile) {
+        LOG_ERR("TTS", "Failed to open %s", tmpPath.c_str());
+        break;
       }
-      const size_t written = outFile.write(data, len);
-      totalBytes += written;
-      if (totalBytes >= 4 && memcmp(firstFour, "RIFF", 4) != 0) headerOk = false;
-      return written == len && headerOk;
-    });
-    outFile.close();
+      totalBytes = 0;
+      headerOk = true;
+      uint8_t firstFour[4] = {};
+      status = http.post(baseUrl + "/tts", payload, [&](const uint8_t* data, size_t len) -> bool {
+        if (stopRequested_) return false;
+        if (len == 0) return true;
+        for (size_t i = 0; i < 4 && totalBytes + i < 4 && i < len; ++i) {
+          firstFour[totalBytes + i] = data[i];
+        }
+        const size_t written = outFile.write(data, len);
+        totalBytes += written;
+        if (totalBytes >= 4 && memcmp(firstFour, "RIFF", 4) != 0) headerOk = false;
+        return written == len && headerOk;
+      });
+      outFile.close();
+      if (status == 200 && headerOk && totalBytes > 44) break;
+      Storage.remove(tmpPath.c_str());
+      http.close();
+      if (attempt == 0 && (status < 0 || status >= 500) && !stopRequested_) {
+        LOG_INF("TTS", "Retrying HTTP %d for %s", status, job.cachePath.c_str());
+        vTaskDelay(pdMS_TO_TICKS(400));
+        continue;
+      }
+      break;
+    }
 
     if (status == 200 && headerOk && totalBytes > 44 && !stopRequested_) {
       Storage.remove(job.cachePath.c_str());
