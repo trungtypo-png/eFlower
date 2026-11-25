@@ -146,6 +146,8 @@ inline bool ensureBooted(uint32_t waitMs = 0) {
   return true;
 }
 
+inline bool setAmplifier(bool on) { return ensureBooted() && setOutput(PIN_AMP_ENABLE, on); }
+
 // Pressed keys as set bits (PIN_VOLUME_UP etc.). The keys are pulled up and read
 // low when pressed (vendor metalio_keys.h); a polarity learned from a boot sample
 // would invert if the power key were still held from switching the board on.

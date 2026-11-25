@@ -55,6 +55,10 @@ class AudioManager {
   // Convenience: play from a memory buffer (e.g. an embedded default sound).
   bool playBuffer(const uint8_t* data, size_t len, bool loop);
 
+  // Starts streaming raw 16-bit PCM (no WAV header) until read() returns <= 0.
+  // Metalio accepts 16 kHz only, matching its external module clock.
+  bool playPcmStream(std::function<int(uint8_t* dst, size_t len)> read, uint32_t sampleRate, uint16_t channels);
+
   void stop();
   bool isPlaying() const { return playing_; }
 
@@ -75,6 +79,7 @@ class AudioManager {
   void taskLoop();
   void taskLoopMetalio();
   bool parseWavHeader(const WavSource& source, WavInfo& info);
+  bool startPlayback(const WavSource& source, const WavInfo& info, bool loop);
   bool ensureI2s(uint32_t sampleRate);
   void teardownI2s();
 

@@ -12,6 +12,7 @@
 #include <cstdarg>
 #include <cstdio>
 #include <cstring>
+#include <memory>
 #include <string>
 
 #include "BootDiagnostics.h"
@@ -26,6 +27,8 @@
 
 #if SERIAL_TEST_API
 #include <ArabicScripts.h>
+#include <AudioManager.h>
+#include <BoardConfig.h>
 #include <EpdFontFamily.h>
 #include <Epub/Page.h>
 #include <FileReplace.h>
@@ -2010,6 +2013,150 @@ void cmdReboot(std::string_view /*arg*/) {
   reply("REBOOT_OK");
   powerRequest = PowerRequest::Reboot;
 }
+
+#if FREEINK_CAP_AUDIO
+freeink::AudioManager& testAudio() {
+  static freeink::AudioManager audio;
+  return audio;
+}
+
+uint8_t& testAudioVol() {
+  static uint8_t volume = 60;
+  return volume;
+}
+
+int16_t synthSineSample(const uint32_t phase) {
+  static constexpr int16_t kQuarterSine[17] = {0,     2352,  4682,  6967,  9184,  11313, 13334, 15226, 16971,
+                                               18552, 19955, 21166, 22173, 22967, 23539, 23884, 24000};
+  const uint32_t quadrant = phase >> 30;
+  uint32_t pos = (phase >> 18) & 0xFFFu;
+  if ((quadrant & 1u) != 0) pos = 4096u - pos;
+  const uint32_t idx = pos >> 8;
+  const int32_t frac = static_cast<int32_t>(pos & 0xFFu);
+  int32_t mag =
+      idx >= 16 ? kQuarterSine[16] : kQuarterSine[idx] + ((kQuarterSine[idx + 1] - kQuarterSine[idx]) * frac) / 256;
+  if (quadrant >= 2) mag = -mag;
+  return static_cast<int16_t>(mag);
+}
+
+void cmdAudio(std::string_view arg) {
+  auto& audio = testAudio();
+  if (arg.empty() || arg == "STATUS") {
+    replyf("AUDIO:present=%d playing=%d vol=%u", audio.present() ? 1 : 0, audio.isPlaying() ? 1 : 0,
+           static_cast<unsigned>(testAudioVol()));
+    return;
+  }
+  if (arg == "STOP") {
+    audio.stop();
+    reply("AUDIO_OK:STOP");
+    return;
+  }
+  if (arg.substr(0, 4) == "VOL:") {
+    int vol = 0;
+    if (!SerialCommandGrammar::parseInt(arg.substr(4), vol) || vol < 0 || vol > 100) {
+      reply("AUDIO_ERR:expected VOL:0..100");
+      return;
+    }
+    testAudioVol() = static_cast<uint8_t>(vol);
+    audio.setVolume(testAudioVol());
+    replyf("AUDIO_OK:VOL %d", vol);
+    return;
+  }
+  if (arg == "BEEP" || arg.substr(0, 5) == "BEEP:") {
+    int hz = 880;
+    int ms = 400;
+    if (arg.size() > 5) {
+      const std::string_view params = arg.substr(5);
+      const size_t colon = params.find(':');
+      if (colon == std::string_view::npos) {
+        if (!SerialCommandGrammar::parseInt(params, hz)) {
+          reply("AUDIO_ERR:expected BEEP:<hz>[:<ms>]");
+          return;
+        }
+      } else {
+        if (!SerialCommandGrammar::parseInt(params.substr(0, colon), hz) ||
+            !SerialCommandGrammar::parseInt(params.substr(colon + 1), ms)) {
+          reply("AUDIO_ERR:expected BEEP:<hz>:<ms>");
+          return;
+        }
+      }
+    }
+    hz = std::clamp(hz, 200, 4000);
+    ms = std::clamp(ms, 50, 3000);
+    struct ToneState {
+      uint32_t phase = 0;
+      uint32_t step = 0;
+      uint32_t idx = 0;
+      uint32_t total = 0;
+      uint32_t fade = 0;
+    };
+    auto state = std::make_shared<ToneState>();
+    state->step = static_cast<uint32_t>((static_cast<uint64_t>(hz) << 32) / 16000u);
+    state->total = static_cast<uint32_t>(ms) * 16u;
+    state->fade = std::min<uint32_t>(160u, state->total / 2u);
+    audio.setVolume(testAudioVol());
+    if (!audio.playPcmStream(
+            [state](uint8_t* dst, size_t len) -> int {
+              const size_t maxSamples = len / sizeof(int16_t);
+              if (maxSamples == 0 || state->idx >= state->total) return 0;
+              const uint32_t rem = state->total - state->idx;
+              const size_t count = rem < maxSamples ? rem : maxSamples;
+              for (size_t i = 0; i < count; ++i) {
+                int32_t sample = synthSineSample(state->phase);
+                if (state->idx < state->fade) {
+                  sample = sample * static_cast<int32_t>(state->idx) / static_cast<int32_t>(state->fade);
+                } else if (state->total - state->idx < state->fade) {
+                  sample = sample * static_cast<int32_t>(state->total - state->idx) / static_cast<int32_t>(state->fade);
+                }
+                const uint16_t u = static_cast<uint16_t>(static_cast<int16_t>(sample));
+                dst[i * 2] = static_cast<uint8_t>(u & 0xFFu);
+                dst[i * 2 + 1] = static_cast<uint8_t>(u >> 8);
+                state->phase += state->step;
+                ++state->idx;
+              }
+              return static_cast<int>(count * sizeof(int16_t));
+            },
+            16000, 1)) {
+      reply("AUDIO_ERR:playback failed");
+      return;
+    }
+    replyf("AUDIO_OK:BEEP hz=%d ms=%d", hz, ms);
+    return;
+  }
+  if (arg.substr(0, 4) == "WAV:") {
+    std::string_view spelled;
+    if (!SerialCommandGrammar::parseFsPath(arg.substr(4), spelled)) {
+      reply("AUDIO_ERR:expected WAV:/<path>");
+      return;
+    }
+    const std::string path = cardPath(spelled);
+    if (refusedItem(path)) {
+      reply("AUDIO_ERR:protected ", path);
+      return;
+    }
+    auto file = std::make_shared<HalFile>(Storage.open(path.c_str()));
+    if (!(*file)) {
+      reply("AUDIO_ERR:not found ", path);
+      return;
+    }
+    if (file->isDirectory()) {
+      reply("AUDIO_ERR:not a file ", path);
+      return;
+    }
+    freeink::AudioManager::WavSource src;
+    src.read = [file](uint8_t* dst, size_t len) -> int { return file->read(dst, len); };
+    src.seek = [file](size_t pos) -> bool { return file->seek(pos); };
+    audio.setVolume(testAudioVol());
+    if (!audio.play(src, false)) {
+      reply("AUDIO_ERR:unsupported or busy ", path);
+      return;
+    }
+    reply("AUDIO_OK:WAV ", path);
+    return;
+  }
+  reply("AUDIO_ERR:expected STATUS|BEEP|WAV:/<path>|VOL:<0-100>|STOP");
+}
+#endif  // FREEINK_CAP_AUDIO
 #endif  // SERIAL_TEST_API
 
 // Answered by sendScreenshot() once ScreenshotUtil serves the request. One at a time, so each gets its reply.
@@ -2070,6 +2217,9 @@ constexpr Command kCommands[] = {
     {"LOG", &cmdLog},         {"TOUCH", &cmdTouch},   {"SWIPE", &cmdSwipe}, {"SLEEP", &cmdSleep},
     {"REBOOT", &cmdReboot},   {"HEAP", &cmdHeap},     {"TTF", &cmdTtf},     {"FS", &cmdFs},
     {"PAGE", &cmdPage},       {"LAB", &cmdLab},       {"IMU", &cmdImu},
+#if FREEINK_CAP_AUDIO
+    {"AUDIO", &cmdAudio},
+#endif
 #endif
 };
 

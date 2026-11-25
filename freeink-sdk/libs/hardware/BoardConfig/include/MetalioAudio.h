@@ -5,11 +5,28 @@
 // writer may stream concurrently; end/powerDown must not race their own I/O.
 #include <BoardConfig.h>
 #include <HardwareSerial.h>
-#include <driver/i2s_std.h>
+#include <cstring>
 #include <detail/MetalioPcm.h>
+#include <driver/i2s_std.h>
 
-namespace freeink { namespace metalio {
+namespace freeink {
+namespace metalio {
 constexpr uint32_t AUDIO_RATE = 16000;
+
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+constexpr int UART_NUM = 1;
+constexpr int UART_RX_PIN = 38;
+constexpr int UART_TX_PIN = 39;
+
+inline bool setAmplifier(bool on) { return freeink::metalioplus::setAmplifier(on); }
+inline bool boardEnsureBooted() { return freeink::metalioplus::ensureBooted(); }
+#else
+constexpr int UART_NUM = 2;
+constexpr int UART_RX_PIN = 47;
+constexpr int UART_TX_PIN = 48;
+
+inline bool boardEnsureBooted() { return ensureBooted(); }
+#endif
 
 struct AudioBus {
   i2s_chan_handle_t tx = nullptr;
@@ -18,7 +35,7 @@ struct AudioBus {
   const void* microphone = nullptr;
   bool txEnabled = false;
   bool rxEnabled = false;
-  HardwareSerial uart{2};
+  HardwareSerial uart{UART_NUM};
 };
 
 inline AudioBus& audioBus() {
@@ -37,19 +54,96 @@ inline void destroyAudioBus() {
   b.uart.end();
 }
 
+namespace detail {
+inline bool pollUartLines(HardwareSerial& uart, char* line, size_t cap, size_t& len, bool& overflow, bool& modeAck,
+                          bool& cmdError) {
+  while (uart.available() > 0) {
+    const int raw = uart.read();
+    if (raw < 0) break;
+    const char c = static_cast<char>(raw);
+    if (c == '\r' || c == '\n') {
+      line[len] = '\0';
+      if (!overflow) {
+        const char* mode = strstr(line, "SET MODE 1");
+        if (mode && (mode[10] == '\0' || mode[10] == ' ')) modeAck = true;
+        if (strstr(line, "ERROR") || strstr(line, "FAIL")) cmdError = true;
+      }
+      len = 0;
+      overflow = false;
+    } else if (c >= 32 && c < 127) {
+      if (len + 1 < cap) {
+        line[len++] = c;
+      } else {
+        overflow = true;
+      }
+    }
+  }
+  return modeAck;
+}
+
+inline bool applyBtMode(HardwareSerial& uart) {
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  constexpr int kRetries = 3;
+  constexpr unsigned long kSettleMs = 700;
+  constexpr unsigned long kAckTimeoutMs = 1000;
+  char line[128] = {};
+  for (int attempt = 0; attempt < kRetries; ++attempt) {
+    while (uart.available() > 0) uart.read();
+    if (uart.print("AT+RX=2\r\n") != 9) continue;
+    uart.flush();
+    size_t len = 0;
+    bool overflow = false;
+    bool modeAck = false;
+    bool cmdError = false;
+    const unsigned long settleEnd = millis() + kSettleMs;
+    while (static_cast<long>(settleEnd - millis()) > 0) {
+      pollUartLines(uart, line, sizeof(line), len, overflow, modeAck, cmdError);
+      if (cmdError) break;
+      delay(10);
+    }
+    if (cmdError) {
+      delay(300);
+      continue;
+    }
+    len = 0;
+    overflow = false;
+    modeAck = false;
+    if (uart.print("AT+MODE=1\r\n") != 11) continue;
+    uart.flush();
+    const unsigned long ackEnd = millis() + kAckTimeoutMs;
+    while (static_cast<long>(ackEnd - millis()) > 0) {
+      pollUartLines(uart, line, sizeof(line), len, overflow, modeAck, cmdError);
+      if (modeAck) return true;
+      if (cmdError) break;
+      delay(10);
+    }
+    log_w("BH1098G AT+MODE=1 attempt %d/%d failed", attempt + 1, kRetries);
+    delay(300);
+  }
+  return false;
+#else
+  if (uart.print("AT+RX=2\r\n") != 9) return false;
+  uart.flush();
+  delay(700);
+  if (uart.print("AT+MODE=1\r\n") != 11) return false;
+  uart.flush();
+  return true;
+#endif
+}
+}  // namespace detail
+
 inline bool acquireAudio(const void* owner, bool input) {
   auto& b = audioBus();
   const void*& slot = input ? b.microphone : b.speaker;
   if (slot) return slot == owner;
   if (!b.tx) {
-    if (!ensureBooted() || !setAmplifier(false)) return false;
-    // Vendor InitializeBTAudio/BtDefaultModeTask: UART2, mode 1 supplies clocks.
-    b.uart.begin(115200, SERIAL_8N1, 47, 48);
-    if (b.uart.print("AT+RX=2\r\n") != 9) { b.uart.end(); return false; }
-    b.uart.flush();
-    delay(700);
-    if (b.uart.print("AT+MODE=1\r\n") != 11) { b.uart.end(); return false; }
-    b.uart.flush();
+    if (!boardEnsureBooted() || !setAmplifier(false)) return false;
+    // Vendor InitializeBTAudio / MetalioAudio_Init: AT mode 1 supplies BCLK/WS clocks.
+    b.uart.begin(115200, SERIAL_8N1, UART_RX_PIN, UART_TX_PIN);
+    if (!detail::applyBtMode(b.uart)) {
+      b.uart.end();
+      return false;
+    }
 
     i2s_chan_config_t chan = I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_0, I2S_ROLE_SLAVE);
     chan.auto_clear = true;
@@ -101,4 +195,5 @@ inline void releaseAudio(const void* owner, bool input) {
   slot = nullptr;
   if (!b.speaker && !b.microphone) destroyAudioBus();
 }
-} }  // namespace freeink::metalio
+}  // namespace metalio
+}  // namespace freeink

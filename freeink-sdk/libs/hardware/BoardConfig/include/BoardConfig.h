@@ -409,13 +409,17 @@
 #define FREEINK_CAP_COLOR (FREEINK_DEVICE_M5)
 #endif
 #ifndef FREEINK_CAP_AUDIO
-#define FREEINK_CAP_AUDIO (FREEINK_DEVICE_MURPHY || FREEINK_DEVICE_M5 || FREEINK_DEVICE_METALIO_EINK4)
+#define FREEINK_CAP_AUDIO                                                                           \
+  (FREEINK_DEVICE_MURPHY || FREEINK_DEVICE_M5 || FREEINK_DEVICE_METALIO_EINK4 || \
+   FREEINK_DEVICE_METALIO_EINK4_PLUS)
 #endif
 // Microphone capture (PDM or module I2S). Separate from FREEINK_CAP_AUDIO (output): the
 // Sticky has a PDM mic but no output codec. The Microphone lib compiles its
 // capture path only when this is set; otherwise it links stub bodies.
 #ifndef FREEINK_CAP_MIC
-#define FREEINK_CAP_MIC (FREEINK_DEVICE_STICKY || FREEINK_DEVICE_PAPERMONO || FREEINK_DEVICE_METALIO_EINK4)
+#define FREEINK_CAP_MIC                                                                                \
+  (FREEINK_DEVICE_STICKY || FREEINK_DEVICE_PAPERMONO || FREEINK_DEVICE_METALIO_EINK4 || \
+   FREEINK_DEVICE_METALIO_EINK4_PLUS)
 #endif
 // On-board I2C sensors. Each lib (Rtc / EnvironmentSensor / Imu) compiles its
 // I2C driver only when its flag is set; otherwise it links stub bodies.
@@ -2171,7 +2175,8 @@ constexpr BoardProfile METALIO_EINK4_PLUS = {
     // 10% (43/16383). Constant-brightness mix (saturatingMix=false) holds total
     // luminance steady across the color-temperature range.
     {6, 2000, 14, true, 7, false, 0, 5, 100, false},
-    NO_AUDIO,
+    {AudioOutput::MetalioModule, 42, 43, 44, PIN_UNASSIGNED, PIN_UNASSIGNED, true, PIN_UNASSIGNED, PIN_UNASSIGNED,
+     PIN_UNASSIGNED, 0, PIN_UNASSIGNED},
     NO_LEDS,
     NO_FLIP,
     // SDMMC 4-bit on the S31's dedicated SDIO pads: CLK24 CMD25 D0=20 D1=21 D2=22 D3=23.
@@ -2179,7 +2184,7 @@ constexpr BoardProfile METALIO_EINK4_PLUS = {
     // BQ27220 gauge (0x55) on the shared bus SDA0/SCL1. The CX25601N charger (0x6B)
     // is read for charge and USB-input status only; its setup is left as the hardware has it.
     {0, 1, 400000, 0x55, 0x6B, 0, GaugeType::Bq27220, 0, ChargerType::Cx25601n},
-    NO_MIC,
+    {MicInput::MetalioModule, 42, 45, PIN_UNASSIGNED, true},
     // PCF8563 RTC (0x51) and SC7A20H accelerometer (0x19) on the shared bus.
     // Hardware-verified on Metalio E-Ink4-Plus (CMD:IMU upright portrait: raw ax=+0.80, az=-0.52):
     // chip is rotated 180 deg in-plane (imuFlipX=true, imuFlipY=true).

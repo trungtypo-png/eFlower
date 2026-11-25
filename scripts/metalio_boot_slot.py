@@ -34,6 +34,7 @@ def read_layout(raw):
     allowed = [
         [(0xD000, 0x2000), (0x80000, 0x500000), (0x580000, 0x500000)],
         [(0xD000, 0x2000), (0x10000, 0x500000), (0x510000, 0x500000)],
+        [(0xD000, 0x2000), (0x10000, 0x780000), (0x790000, 0x780000)],
     ]
     if offsets not in allowed:
         raise ValueError("Unknown Metalio Plus OTA layout")

@@ -1,0 +1,10 @@
+# Custom WitchHunt-only Dual OTA 7.5 MiB x 2 layout for Metalio E-Ink4 Plus (16 MB Flash).
+# Preserves witch_nvs at 0xff4000 so existing WitchHunt settings stay intact.
+# Name,    Type, SubType,   Offset,   Size, Flags
+nvs,       data, nvs,       0x9000,   16K,
+otadata,   data, ota,       0xd000,   8K,
+phy_init,  data, phy,       0xf000,   4K,
+ota_0,     app,  ota_0,     0x10000,  7680K,
+ota_1,     app,  ota_1,     0x790000, 7680K,
+coredump,  data, coredump,  0xf10000, 64K,
+witch_nvs, data, nvs,      0xff4000, 48K,

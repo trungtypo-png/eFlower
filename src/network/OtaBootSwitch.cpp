@@ -14,7 +14,7 @@ uint32_t computeSeqCrc(uint32_t seq) {
 }
 
 const esp_partition_t* idleAppPartition() {
-#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS && !defined(CROSSPOINT_METALIO_DUAL_OTA)
   // The other slot may contain the manufacturer's firmware.
   return nullptr;
 #else
