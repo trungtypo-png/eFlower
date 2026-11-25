@@ -14,6 +14,8 @@ class Page;
 
 class TtsEngine {
  public:
+  enum class Phase : uint8_t { Idle, ConnectingWifi, LoadingAudio, Playing, Prefetching, PrefetchDone, Error };
+
   struct PageJob {
     int spine = 0;
     int page = 0;
@@ -62,7 +64,12 @@ class TtsEngine {
   bool isActive() const { return active_.load(); }
   bool isPlaying() const { return audio_.isPlaying(); }
   bool isPrefetching() const { return prefetching_.load(); }
+  Phase phase() const { return phase_.load(); }
+  uint32_t statusSeq() const { return statusSeq_.load(); }
+  uint32_t prefetchDoneSeq() const { return prefetchDoneSeq_.load(); }
   std::string statusText() const;
+  std::string prefetchDoneText() const;
+  bool isCacheValid(const std::string& path) const;
 
   size_t clearCache();
   uint64_t cacheUsageBytes() const;
@@ -70,6 +77,7 @@ class TtsEngine {
  private:
   TtsEngine() = default;
 
+  void setStatus(Phase p, const std::string& text);
   bool startAudioFile(const std::string& path);
   bool launchPrefetch(std::vector<PageJob> jobs, std::string firstPlayPath);
   void stopPrefetchTask();
@@ -91,9 +99,13 @@ class TtsEngine {
   std::atomic<bool> pageFinished_{false};
   std::atomic<bool> waitingForFirstPage_{false};
   std::atomic<bool> firstPageReady_{false};
+  std::atomic<Phase> phase_{Phase::Idle};
+  std::atomic<uint32_t> statusSeq_{0};
+  std::atomic<uint32_t> prefetchDoneSeq_{0};
   bool wasPlaying_ = false;
 
   std::string activeFirstPath_;
   std::vector<std::string> inFlightPaths_;
   std::string statusText_;
+  std::string prefetchDoneText_;
 };

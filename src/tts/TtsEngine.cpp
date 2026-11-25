@@ -49,12 +49,39 @@ void ensureCacheDirs(const std::string& filePath) {
   }
 }
 
+uint32_t readLe32(const uint8_t* p) {
+  return static_cast<uint32_t>(p[0]) | (static_cast<uint32_t>(p[1]) << 8) | (static_cast<uint32_t>(p[2]) << 16) |
+         (static_cast<uint32_t>(p[3]) << 24);
+}
+
 bool isValidWavFile(const std::string& path) {
   HalFile f = Storage.open(path.c_str());
-  if (!f || f.isDirectory() || f.fileSize() <= 44) return false;
+  if (!f || f.isDirectory()) return false;
+  const size_t fileSize = f.fileSize();
+  if (fileSize <= 44) return false;
   uint8_t hdr[12] = {};
   if (f.read(hdr, 12) != 12) return false;
-  return memcmp(hdr, "RIFF", 4) == 0 && memcmp(hdr + 8, "WAVE", 4) == 0;
+  if (memcmp(hdr, "RIFF", 4) != 0 || memcmp(hdr + 8, "WAVE", 4) != 0) return false;
+
+  size_t pos = 12;
+  bool haveFmt = false;
+  for (int i = 0; i < 16 && pos + 8 <= fileSize; ++i) {
+    if (!f.seek(pos)) return false;
+    uint8_t chunk[8] = {};
+    if (f.read(chunk, 8) != 8) return false;
+    const uint32_t sz = readLe32(chunk + 4);
+    pos += 8;
+    if (memcmp(chunk, "fmt ", 4) == 0) {
+      if (sz < 16 || pos + 16 > fileSize) return false;
+      haveFmt = true;
+    } else if (memcmp(chunk, "data", 4) == 0) {
+      return haveFmt && sz > 0 && fileSize >= pos + 4;
+    }
+    const size_t step = static_cast<size_t>(sz) + (sz & 1u);
+    if (pos + step < pos || pos + step > fileSize) break;
+    pos += step;
+  }
+  return false;
 }
 
 int parseChapterNumber(const char* name) {
@@ -208,29 +235,67 @@ bool TtsEngine::playChapterEndChime() {
   return playTestBeep(880, 160);
 }
 
+void TtsEngine::setStatus(const Phase p, const std::string& text) {
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    statusText_ = text;
+    phase_.store(p);
+  }
+  statusSeq_.fetch_add(1);
+}
+
+bool TtsEngine::isCacheValid(const std::string& path) const { return isValidWavFile(path); }
+
+std::string TtsEngine::prefetchDoneText() const {
+  std::lock_guard<std::mutex> lock(mutex_);
+  return prefetchDoneText_;
+}
+
 bool TtsEngine::startAudioFile(const std::string& path) {
-  auto file = std::make_shared<HalFile>(Storage.open(path.c_str()));
-  if (!(*file) || file->isDirectory()) return false;
-  freeink::AudioManager::WavSource src;
-  src.read = [file](uint8_t* dst, size_t len) -> int { return file->read(dst, len); };
-  src.seek = [file](size_t pos) -> bool { return file->seek(pos); };
-  audio_.setVolume(TTS_SETTINGS.getVolume());
-  if (!audio_.play(src, false)) return false;
-  wasPlaying_ = true;
-  return true;
+  for (int attempt = 0; attempt < 2; ++attempt) {
+    auto file = std::make_shared<HalFile>(Storage.open(path.c_str()));
+    if (!(*file) || file->isDirectory()) {
+      LOG_ERR("TTS", "Cannot open audio file %s", path.c_str());
+      return false;
+    }
+    const size_t fsize = file->fileSize();
+    freeink::AudioManager::WavSource src;
+    src.read = [file](uint8_t* dst, size_t len) -> int { return file->read(dst, len); };
+    src.seek = [file](size_t pos) -> bool { return file->seek(pos); };
+    audio_.setVolume(TTS_SETTINGS.getVolume());
+    if (audio_.play(src, false)) {
+      wasPlaying_ = true;
+      return true;
+    }
+    LOG_ERR("TTS", "audio_.play failed attempt %d/2 for %s (size=%u)", attempt + 1, path.c_str(),
+            static_cast<unsigned>(fsize));
+    if (attempt == 0) vTaskDelay(pdMS_TO_TICKS(60));
+  }
+  return false;
 }
 
 bool TtsEngine::startPlayback(const std::string& bookHash, const int currentSpine, std::vector<PageJob> jobs) {
   stop();
-  if (jobs.empty()) return false;
+  if (jobs.empty()) {
+    setStatus(Phase::Error, "TTS: Không có nội dung");
+    return false;
+  }
 
   pruneRollingChapters(bookHash, currentSpine);
   enforceMaxStorage(bookHash, currentSpine);
 
   if (!ensureAudioRoute()) {
-    std::lock_guard<std::mutex> lock(mutex_);
-    statusText_ = "Audio route failed";
+    setStatus(Phase::Error, "TTS: Lỗi âm thanh");
     return false;
+  }
+
+  const std::string firstPath = jobs[0].cachePath;
+  bool firstCached = isValidWavFile(firstPath);
+  if (firstCached) {
+    if (!startAudioFile(firstPath)) {
+      Storage.remove(firstPath.c_str());
+      firstCached = false;
+    }
   }
 
   std::vector<PageJob> missing;
@@ -239,11 +304,8 @@ bool TtsEngine::startPlayback(const std::string& bookHash, const int currentSpin
     if (!isValidWavFile(j.cachePath)) missing.push_back(j);
   }
 
-  const std::string firstPath = jobs[0].cachePath;
-  const bool firstCached = isValidWavFile(firstPath);
   if (!firstCached && TTS_SETTINGS.getServerUrl().empty()) {
-    std::lock_guard<std::mutex> lock(mutex_);
-    statusText_ = "Set TTS Server URL in Settings";
+    setStatus(Phase::Error, "TTS: Chưa nhập Server URL");
     return false;
   }
 
@@ -257,18 +319,14 @@ bool TtsEngine::startPlayback(const std::string& bookHash, const int currentSpin
 
   if (firstCached) {
     waitingForFirstPage_ = false;
-    if (!startAudioFile(firstPath)) {
-      active_ = false;
-      return false;
-    }
-    {
-      std::lock_guard<std::mutex> lock(mutex_);
-      statusText_ = missing.empty() ? "Playing (cached)" : "Playing + prefetching...";
-    }
+    setStatus(Phase::Playing, "TTS: Đang đọc...");
   } else {
     waitingForFirstPage_ = true;
-    std::lock_guard<std::mutex> lock(mutex_);
-    statusText_ = "Fetching TTS audio...";
+    if (WiFi.status() == WL_CONNECTED) {
+      setStatus(Phase::LoadingAudio, "TTS: Đang tải giọng đọc...");
+    } else {
+      setStatus(Phase::ConnectingWifi, "TTS: Đang kết nối Wi-Fi...");
+    }
   }
 
   if (!missing.empty() && !TTS_SETTINGS.getServerUrl().empty()) {
@@ -282,39 +340,43 @@ bool TtsEngine::advanceToPage(const std::string& bookHash, const int currentSpin
   pruneRollingChapters(bookHash, currentSpine);
   enforceMaxStorage(bookHash, currentSpine);
 
+  const bool cached = isValidWavFile(nextCachePath);
+  const bool prefetchingNow = prefetching_.load();
+  LOG_INF("TTS", "advanceToPage spine=%d path=%s cached=%d prefetching=%d", currentSpine, nextCachePath.c_str(),
+          cached ? 1 : 0, prefetchingNow ? 1 : 0);
+
   if (!ensureAudioRoute()) {
-    std::lock_guard<std::mutex> lock(mutex_);
-    statusText_ = "Audio route failed";
+    setStatus(Phase::Error, "TTS: Lỗi âm thanh");
     return false;
   }
 
-  if (isValidWavFile(nextCachePath)) {
-    {
-      std::lock_guard<std::mutex> lock(mutex_);
-      activeFirstPath_ = nextCachePath;
+  if (cached) {
+    if (startAudioFile(nextCachePath)) {
+      {
+        std::lock_guard<std::mutex> lock(mutex_);
+        activeFirstPath_ = nextCachePath;
+      }
+      pageFinished_ = false;
+      firstPageReady_ = false;
+      waitingForFirstPage_ = false;
+      active_ = true;
+      if (!prefetching_.load() && !fallbackJobs.empty() && !TTS_SETTINGS.getServerUrl().empty()) {
+        std::vector<PageJob> missing;
+        for (const auto& j : fallbackJobs) {
+          if (!isValidWavFile(j.cachePath)) missing.push_back(j);
+        }
+        if (!missing.empty()) {
+          launchPrefetch(std::move(missing), std::string());
+        }
+      }
+      setStatus(Phase::Playing, "TTS: Đang đọc...");
+      return true;
     }
-    pageFinished_ = false;
-    firstPageReady_ = false;
-    waitingForFirstPage_ = false;
-    active_ = true;
-    if (!startAudioFile(nextCachePath)) {
-      active_ = false;
+    Storage.remove(nextCachePath.c_str());
+    if (fallbackJobs.empty()) {
+      setStatus(Phase::Error, "TTS: Lỗi phát audio");
       return false;
     }
-    if (!prefetching_.load() && !TTS_SETTINGS.getServerUrl().empty()) {
-      std::vector<PageJob> missing;
-      for (const auto& j : fallbackJobs) {
-        if (!isValidWavFile(j.cachePath)) missing.push_back(j);
-      }
-      if (!missing.empty()) {
-        launchPrefetch(std::move(missing), std::string());
-      }
-    }
-    {
-      std::lock_guard<std::mutex> lock(mutex_);
-      statusText_ = prefetching_.load() ? "Playing + prefetching..." : "Playing (cached)";
-    }
-    return true;
   }
 
   bool queuedInFlight = false;
@@ -328,7 +390,6 @@ bool TtsEngine::advanceToPage(const std::string& bookHash, const int currentSpin
     }
     if (queuedInFlight) {
       activeFirstPath_ = nextCachePath;
-      statusText_ = "Waiting for next page...";
     }
   }
 
@@ -339,21 +400,34 @@ bool TtsEngine::advanceToPage(const std::string& bookHash, const int currentSpin
     active_ = true;
     if (isValidWavFile(nextCachePath)) {
       waitingForFirstPage_ = false;
-      if (!startAudioFile(nextCachePath)) {
-        active_ = false;
-        return false;
+      if (startAudioFile(nextCachePath)) {
+        setStatus(Phase::Playing, "TTS: Đang đọc...");
+        return true;
       }
-      std::lock_guard<std::mutex> lock(mutex_);
-      statusText_ = prefetching_.load() ? "Playing + prefetching..." : "Playing (cached)";
+      active_ = false;
+      setStatus(Phase::Error, "TTS: Lỗi phát audio");
+      return false;
     }
+    setStatus(Phase::LoadingAudio, "TTS: Đang tải trang tiếp...");
     return true;
   }
 
+  if (fallbackJobs.empty()) {
+    setStatus(Phase::Error, "TTS: Hết nội dung đọc");
+    return false;
+  }
   return startPlayback(bookHash, currentSpine, std::move(fallbackJobs));
 }
 
 bool TtsEngine::prefetchOffline(const std::string& bookHash, const int currentSpine, std::vector<PageJob> jobs) {
-  if (TTS_SETTINGS.getServerUrl().empty() || jobs.empty()) return false;
+  if (TTS_SETTINGS.getServerUrl().empty()) {
+    setStatus(Phase::Error, "TTS: Chưa nhập Server URL");
+    return false;
+  }
+  if (jobs.empty()) {
+    setStatus(Phase::Error, "TTS: Không có nội dung");
+    return false;
+  }
   stopPrefetchTask();
   pruneRollingChapters(bookHash, currentSpine);
   enforceMaxStorage(bookHash, currentSpine);
@@ -363,9 +437,13 @@ bool TtsEngine::prefetchOffline(const std::string& bookHash, const int currentSp
     if (!isValidWavFile(j.cachePath)) missing.push_back(j);
   }
   if (missing.empty()) {
-    std::lock_guard<std::mutex> lock(mutex_);
-    statusText_ = "Already cached";
+    setStatus(Phase::PrefetchDone, "TTS: Chương đã có sẵn");
     return true;
+  }
+  if (WiFi.status() == WL_CONNECTED) {
+    setStatus(Phase::Prefetching, "TTS: Đang tải trước chương...");
+  } else {
+    setStatus(Phase::ConnectingWifi, "TTS: Đang kết nối Wi-Fi...");
   }
   return launchPrefetch(std::move(missing), std::string());
 }
@@ -433,7 +511,10 @@ void TtsEngine::prefetchTaskEntry(void* arg) {
 void TtsEngine::runPrefetchTask(std::vector<PageJob> jobs) {
   HalPowerManager::Lock powerLock;
   bool broughtUpWifi = false;
-  if (WiFi.status() != WL_CONNECTED) {
+  bool startedRadioAtEntry = false;
+
+  auto ensureWifiConnected = [&]() -> int {
+    if (WiFi.status() == WL_CONNECTED) return 1;
     auto& wifiStore = WifiCredentialStore::getInstance();
     if (wifiStore.getCredentials().empty()) {
       wifiStore.loadFromFile();
@@ -452,15 +533,10 @@ void TtsEngine::runPrefetchTask(std::vector<PageJob> jobs) {
         orderedCreds.push_back(&c);
       }
     }
-    if (orderedCreds.empty()) {
-      std::lock_guard<std::mutex> lock(mutex_);
-      statusText_ = "No saved Wi-Fi";
-      waitingForFirstPage_ = false;
-      active_ = audio_.isPlaying();
-      return;
-    }
+    if (orderedCreds.empty()) return -1;
 
-    const bool startedRadio = WiFi.getMode() == WIFI_MODE_NULL;
+    setStatus(Phase::ConnectingWifi, "TTS: Đang kết nối Wi-Fi...");
+    if (WiFi.getMode() == WIFI_MODE_NULL) startedRadioAtEntry = true;
     bool connected = false;
     WiFi.persistent(false);
     if (WiFi.getMode() != WIFI_STA) {
@@ -485,15 +561,20 @@ void TtsEngine::runPrefetchTask(std::vector<PageJob> jobs) {
       WiFi.disconnect(false);
     }
     if (!connected) {
-      if (startedRadio) {
+      if (startedRadioAtEntry) {
         WiFi.mode(WIFI_OFF);
       }
-      std::lock_guard<std::mutex> lock(mutex_);
-      statusText_ = "Wi-Fi connect failed";
-      waitingForFirstPage_ = false;
-      active_ = audio_.isPlaying();
-      return;
+      return 0;
     }
+    return 1;
+  };
+
+  const int wifiInit = ensureWifiConnected();
+  if (wifiInit <= 0) {
+    waitingForFirstPage_ = false;
+    active_ = audio_.isPlaying();
+    setStatus(Phase::Error, wifiInit < 0 ? "TTS: Chưa có Wi-Fi đã lưu" : "TTS: Lỗi kết nối Wi-Fi");
+    return;
   }
 
   WiFi.setSleep(WIFI_PS_NONE);
@@ -519,13 +600,37 @@ void TtsEngine::runPrefetchTask(std::vector<PageJob> jobs) {
     std::lock_guard<std::mutex> lock(mutex_);
     return path == activeFirstPath_;
   };
+  auto removeInFlight = [&](const std::string& path) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    inFlightPaths_.erase(std::remove(inFlightPaths_.begin(), inFlightPaths_.end(), path), inFlightPaths_.end());
+  };
+
+  if (waitingForFirstPage_) {
+    setStatus(Phase::LoadingAudio, "TTS: Đang tải giọng đọc...");
+  }
+
   for (const auto& job : jobs) {
     if (stopRequested_) break;
-    if (job.text.empty()) continue;
+    if (job.text.empty()) {
+      removeInFlight(job.cachePath);
+      continue;
+    }
     if (isValidWavFile(job.cachePath)) {
       if (waitingForFirstPage_ && isTargetFirst(job.cachePath)) firstPageReady_ = true;
       ++doneCount;
+      removeInFlight(job.cachePath);
       continue;
+    }
+    if (WiFi.status() != WL_CONNECTED && ensureWifiConnected() <= 0) {
+      if (waitingForFirstPage_) {
+        waitingForFirstPage_ = false;
+        active_ = audio_.isPlaying();
+        setStatus(Phase::Error, "TTS: Mất kết nối Wi-Fi");
+      }
+      break;
+    }
+    if (waitingForFirstPage_ && isTargetFirst(job.cachePath)) {
+      setStatus(Phase::LoadingAudio, "TTS: Đang tải giọng đọc...");
     }
 
     ensureCacheDirs(job.cachePath);
@@ -594,11 +699,13 @@ void TtsEngine::runPrefetchTask(std::vector<PageJob> jobs) {
         if (waitingForFirstPage_ && isTargetFirst(job.cachePath)) {
           firstPageReady_ = true;
         }
-        std::lock_guard<std::mutex> lock(mutex_);
-        char msg[48];
-        snprintf(msg, sizeof(msg), "Cached %u/%u", static_cast<unsigned>(doneCount),
-                 static_cast<unsigned>(jobs.size()));
-        statusText_ = msg;
+        if (!active_) {
+          std::lock_guard<std::mutex> lock(mutex_);
+          char msg[48];
+          snprintf(msg, sizeof(msg), "TTS: Đang tải %u/%u...", static_cast<unsigned>(doneCount),
+                   static_cast<unsigned>(jobs.size()));
+          statusText_ = msg;
+        }
       } else {
         Storage.remove(tmpPath.c_str());
       }
@@ -606,20 +713,49 @@ void TtsEngine::runPrefetchTask(std::vector<PageJob> jobs) {
       Storage.remove(tmpPath.c_str());
       LOG_ERR("TTS", "HTTP %d bytes=%u for %s", status, static_cast<unsigned>(totalBytes), job.cachePath.c_str());
       if (waitingForFirstPage_ && isTargetFirst(job.cachePath)) {
-        std::lock_guard<std::mutex> lock(mutex_);
         char msg[48];
-        snprintf(msg, sizeof(msg), "TTS HTTP error (%d)", status);
-        statusText_ = msg;
+        snprintf(msg, sizeof(msg), "TTS: Lỗi tải (%d)", status);
         waitingForFirstPage_ = false;
         active_ = false;
+        setStatus(Phase::Error, msg);
+        removeInFlight(job.cachePath);
         break;
       }
     }
+    removeInFlight(job.cachePath);
+    vTaskDelay(pdMS_TO_TICKS(30));
   }
 
   {
     std::lock_guard<std::mutex> lock(mutex_);
     inFlightPaths_.clear();
+  }
+  if (waitingForFirstPage_ && !stopRequested_) {
+    std::string targetPath;
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      targetPath = activeFirstPath_;
+    }
+    if (!targetPath.empty() && isValidWavFile(targetPath)) {
+      firstPageReady_ = true;
+    } else {
+      waitingForFirstPage_ = false;
+      active_ = false;
+      setStatus(Phase::Error, "TTS: Lỗi tải giọng đọc");
+    }
+  }
+  if (!stopRequested_ && doneCount > 0) {
+    char msg[64];
+    snprintf(msg, sizeof(msg), "TTS: Đã tải xong %u/%u trang", static_cast<unsigned>(doneCount),
+             static_cast<unsigned>(jobs.size()));
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      prefetchDoneText_ = msg;
+    }
+    prefetchDoneSeq_.fetch_add(1);
+    if (!active_) {
+      setStatus(Phase::PrefetchDone, msg);
+    }
   }
   http.close();
   if (broughtUpWifi) {
@@ -640,17 +776,31 @@ void TtsEngine::tick() {
       }
       if (!startAudioFile(pathToPlay)) {
         active_ = false;
-        std::lock_guard<std::mutex> lock(mutex_);
-        statusText_ = "Audio decode error";
+        setStatus(Phase::Error, "TTS: Lỗi phát audio");
       } else {
-        std::lock_guard<std::mutex> lock(mutex_);
-        statusText_ = prefetching_ ? "Playing + prefetching..." : "Playing";
+        setStatus(Phase::Playing, "TTS: Đang đọc...");
       }
+    }
+  }
+
+  if (active_ && waitingForFirstPage_ && !prefetching_.load() && !firstPageReady_.load() && !stopRequested_) {
+    std::string pathToCheck;
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      pathToCheck = activeFirstPath_;
+    }
+    if (!pathToCheck.empty() && isValidWavFile(pathToCheck)) {
+      firstPageReady_ = true;
+    } else {
+      waitingForFirstPage_ = false;
+      active_ = false;
+      setStatus(Phase::Error, "TTS: Lỗi tải giọng đọc");
     }
   }
 
   const bool nowPlaying = audio_.isPlaying();
   if (wasPlaying_ && !nowPlaying && active_ && !waitingForFirstPage_ && !stopRequested_) {
+    LOG_INF("TTS", "Page audio finished");
     pageFinished_ = true;
     active_ = false;
   }
@@ -674,8 +824,7 @@ void TtsEngine::stop() {
   pageFinished_ = false;
   audio_.stop();
   wasPlaying_ = false;
-  std::lock_guard<std::mutex> lock(mutex_);
-  statusText_ = "Stopped";
+  setStatus(Phase::Idle, "TTS: Đã dừng");
 }
 
 void TtsEngine::setVolume(const uint8_t vol) {

@@ -16,6 +16,9 @@
 #include "activities/ListTabBar.h"
 #include "activities/RenderLock.h"
 #include "components/UIThemeTokens.h"
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+#include "components/icons/readerBarIcons56.h"
+#endif
 #include "util/SerialCommandGrammar.h"
 #if FREEINK_CAP_AUDIO
 #include "tts/TtsSettingsStore.h"
@@ -247,8 +250,13 @@ void ReaderBarsController::barsScreen(UiScreen& screen, void* user) {
 
 void ReaderBarsController::buildBars(UiScreen& screen) {
   // An icon a tab, as KOReader's: five labels did not fit across the Murphy's 240 px, nor most of the translations.
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  const freeink::Icon* icons[kTabCount] = {&icon_tts_56, &icon_progress_56, &icon_layout_56, &icon_orientation_56,
+                                           &icon_more_56};
+#else
   const freeink::Icon* icons[kTabCount] = {&icon_navigation_32, &icon_progress_32, &icon_layout_32,
                                            &icon_orientation_32, &icon_more_32};
+#endif
   for (uint8_t i = 0; i < kTabCount; ++i) {
     tabs[i].label = nullptr;
     tabs[i].icon = fui::bitmapFromIcon(*icons[i]);
@@ -263,47 +271,11 @@ void ReaderBarsController::buildBars(UiScreen& screen) {
   fui::TabBarProps props = ListTabBar::props(screen, tabs, kTabCount, ACTION_TAB, focus == Focus::Tabs);
 #if FREEINK_DEVICE_METALIO_EINK4_PLUS
   props.iconSize = 56;
-  props.iconPainter = [](fui::DrawTarget& target, const fui::Rect rect, const fui::TabItem& tab, const uint8_t index,
+  props.iconPainter = [](fui::DrawTarget& target, const fui::Rect rect, const fui::TabItem& tab, const uint8_t,
                          void*) -> bool {
-    const fui::Paint ink = fui::Paint::solid(tab.selected ? fui::Color::White : fui::Color::Black);
-    if (index == 0) {
-      // Crisp vector Speaker + 2 Sound Waves for Tab 0 (TTS)
-      const int16_t cx = static_cast<int16_t>(rect.x + rect.width / 2);
-      const int16_t cy = static_cast<int16_t>(rect.y + rect.height / 2);
-      target.fill(fui::Rect{static_cast<int16_t>(cx - 18), static_cast<int16_t>(cy - 8), 10, 16}, ink);
-      target.triangle(fui::Point{static_cast<int16_t>(cx - 9), static_cast<int16_t>(cy - 8)},
-                      fui::Point{static_cast<int16_t>(cx + 3), static_cast<int16_t>(cy - 18)},
-                      fui::Point{static_cast<int16_t>(cx + 3), static_cast<int16_t>(cy + 18)}, ink);
-      target.triangle(fui::Point{static_cast<int16_t>(cx - 9), static_cast<int16_t>(cy - 8)},
-                      fui::Point{static_cast<int16_t>(cx - 9), static_cast<int16_t>(cy + 8)},
-                      fui::Point{static_cast<int16_t>(cx + 3), static_cast<int16_t>(cy + 18)}, ink);
-      target.fill(fui::Rect{static_cast<int16_t>(cx + 9), static_cast<int16_t>(cy - 9), 4, 18}, ink, 2);
-      target.fill(fui::Rect{static_cast<int16_t>(cx + 16), static_cast<int16_t>(cy - 15), 4, 30}, ink, 2);
-      return true;
-    }
     if (!tab.icon) return false;
-    // Scale 32x32 bitmap by 2x (64x64 or clipped to rect) for sharp high-DPI e-ink tabs.
-    const int scale = 2;
-    const int w = tab.icon.width;
-    const int h = tab.icon.height;
-    const int ox = rect.x + (rect.width - w * scale) / 2;
-    const int oy = rect.y + (rect.height - h * scale) / 2;
-    const uint8_t* bits = tab.icon.data;
-    const int stride = (w + 7) / 8;
-    for (int y = 0; y < h; ++y) {
-      int runStart = -1;
-      for (int x = 0; x <= w; ++x) {
-        const bool on = (x < w) && ((bits[y * stride + (x >> 3)] & (0x80 >> (x & 7))) == 0);
-        if (on && runStart < 0) {
-          runStart = x;
-        } else if (!on && runStart >= 0) {
-          target.fill(fui::Rect{static_cast<int16_t>(ox + runStart * scale), static_cast<int16_t>(oy + y * scale),
-                                static_cast<int16_t>((x - runStart) * scale), static_cast<int16_t>(scale)},
-                      ink);
-          runStart = -1;
-        }
-      }
-    }
+    const fui::Paint ink = fui::Paint::solid(tab.selected ? fui::Color::White : fui::Color::Black);
+    target.bitmap(rect, tab.icon, fui::BitmapMode::Center, ink);
     return true;
   };
 #endif

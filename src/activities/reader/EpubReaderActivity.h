@@ -1496,6 +1496,17 @@ class EpubReaderActivity final : public Activity {
   bool ttsPageTurnPending_ = false;
   unsigned long volumePopupHideAtMs_ = 0;
   bool volumeDirty_ = false;
+  uint32_t lastTtsStatusSeq_ = 0;
+  uint32_t lastTtsPrefetchDoneSeq_ = 0;
+  uint8_t lastTtsPhase_ = 0;
+  bool ttsPopupSticky_ = false;
+  uint32_t ttsPopupAfterFrame_ = 0;
+  std::string pendingTtsPopup_;
+  unsigned long pendingTtsPopupDurationMs_ = 0;
+  bool pendingTtsPopupSticky_ = false;
+  unsigned long pendingTtsPopupQueuedMs_ = 0;
+  void queueTtsToast(const std::string& msg, unsigned long durationMs, bool sticky, bool waitNextFrame = false);
+  void syncTtsToastFromEngine(bool waitNextFrame = false);
   void adjustTtsVolume(int delta);
   void startTtsReading();
   void continueTtsOnCurrentPage();

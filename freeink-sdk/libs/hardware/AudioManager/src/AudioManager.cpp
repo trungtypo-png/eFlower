@@ -352,8 +352,24 @@ bool AudioManager::startPlayback(const WavSource& source, const WavInfo& info, b
   playing_ = true;
 
   // Same shape as the OEM "musicTask" (high priority, core 0 — the Arduino
-  // loop owns core 1); 8K stack covers the on-stack sample buffers.
-  if (xTaskCreatePinnedToCore(taskEntry, "audio_play", 8192, this, 10, &task_, 0) != pdPASS) {
+  // loop owns core 1). Metalio uses ~2 KB on-stack buffers, so 5120 is ample
+  // while saving internal RAM; retry briefly so Core 0 IDLE can reap any
+  // just-deleted audio_play stack.
+#if FREEINK_METALIO_AUDIO
+  constexpr uint32_t kAudioStackBytes = 5120;
+#else
+  constexpr uint32_t kAudioStackBytes = 8192;
+#endif
+  bool created = false;
+  for (int attempt = 0; attempt < 3; ++attempt) {
+    if (xTaskCreatePinnedToCore(taskEntry, "audio_play", kAudioStackBytes, this, 10, &task_, 0) == pdPASS) {
+      created = true;
+      break;
+    }
+    vTaskDelay(pdMS_TO_TICKS(50));
+  }
+  if (!created) {
+    log_e("audio_play task create failed (free=%lu)", static_cast<unsigned long>(esp_get_free_heap_size()));
 #if FREEINK_METALIO_AUDIO
     if (BoardConfig::ACTIVE.audio.output == BoardConfig::AudioOutput::MetalioModule) {
       metalio::stopAudio(this, false);

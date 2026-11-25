@@ -9,6 +9,9 @@
 
 #include "ReaderLayoutSheet.h"
 #include "components/icons/readerBarIcons.h"
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+#include "components/icons/readerBarIcons56.h"
+#endif
 #include "components/icons/sunIcons.h"
 
 // The reader bars' layout, kept out of ReaderBarsController so that it needs FreeInkUI and nothing else of the
@@ -354,8 +357,13 @@ void build(ScreenT& screen, const Model& model, const Metrics& metrics, const fu
     screen.frame().hit(title, ACTION_BAR, static_cast<int16_t>(Button::Info));
     const int16_t square = static_cast<int16_t>(metrics.topBar - metrics.rule - theme.spaceSm);
     const int16_t squareY = static_cast<int16_t>(top.y + (metrics.topBar - metrics.rule - square) / 2);
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+    iconButton(screen, fui::Rect{static_cast<int16_t>(top.x + theme.spaceSm), squareY, square, square}, icon_back_48,
+               Button::Exit, model.focus == Focus::Exit);
+#else
     iconButton(screen, fui::Rect{static_cast<int16_t>(top.x + theme.spaceSm), squareY, square, square}, icon_back_32,
                Button::Exit, model.focus == Focus::Exit);
+#endif
     if (model.showTts) {
       textButton(screen, fui::Rect{static_cast<int16_t>(top.right() - theme.spaceSm - square), squareY, square, square},
                  model.ttsActive ? "STOP" : "TTS", Button::Tts, model.ttsActive);
@@ -364,10 +372,17 @@ void build(ScreenT& screen, const Model& model, const Metrics& metrics, const fu
                  model.starred ? icon_star_filled_32 : icon_star_32, Button::Star, model.focus == Focus::Star);
     }
     if (model.showLight) {
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+      iconButton(screen,
+                 fui::Rect{static_cast<int16_t>(top.right() - metrics.topBar - theme.spaceSm - square), squareY, square,
+                           square},
+                 icon_sun_48, Button::Light, false);
+#else
       iconButton(screen,
                  fui::Rect{static_cast<int16_t>(top.right() - metrics.topBar - theme.spaceSm - square), squareY, square,
                            square},
                  icon_sun_32, Button::Light, false);
+#endif
     }
   }
 
