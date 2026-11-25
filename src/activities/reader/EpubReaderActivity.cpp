@@ -872,6 +872,10 @@ void EpubReaderActivity::onExit() {
   Activity::onExit();
 #if FREEINK_CAP_AUDIO
   stopTtsReading();
+  if (volumeDirty_) {
+    volumeDirty_ = false;
+    TTS_SETTINGS.saveToFile();
+  }
 #endif
   // The live bars go with the reader, their result unused. ActivityManager holds the render lock here.
   dismissLiveBars();
@@ -1181,6 +1185,13 @@ void EpubReaderActivity::loop() {
     // BTN_DEFAULT is the built-in case. The FSM emits no Short for a press that
     // already produced a Long, so the release cannot also turn the page.
     if (ev.type == ButtonEventManager::PressType::Long) {
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS && FREEINK_CAP_AUDIO
+      if ((ev.button == MappedInputManager::Button::PageBack && SETTINGS.btnLongPageBack == BA::BTN_DEFAULT) ||
+          (ev.button == MappedInputManager::Button::PageForward && SETTINGS.btnLongPageForward == BA::BTN_DEFAULT)) {
+        adjustTtsVolume(ev.button == MappedInputManager::Button::PageBack ? +20 : -20);
+        continue;
+      }
+#endif
       // A right-to-left book under Follow Book turns the other way on Left and Right; the side buttons
       // (PageBack/PageForward) and assigned actions keep their meaning.
       const bool leftIsPrev = !leftRightSwapped;
@@ -1204,6 +1215,13 @@ void EpubReaderActivity::loop() {
     // main.cpp dispatches it globally — but the setting is re-checked so a future caller
     // that pushes events directly cannot turn a remapped button into a page turn.
     if (ev.type == ButtonEventManager::PressType::Short) {
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS && FREEINK_CAP_AUDIO
+      if ((ev.button == MappedInputManager::Button::PageBack && SETTINGS.btnShortPageBack == BA::BTN_DEFAULT) ||
+          (ev.button == MappedInputManager::Button::PageForward && SETTINGS.btnShortPageForward == BA::BTN_DEFAULT)) {
+        adjustTtsVolume(ev.button == MappedInputManager::Button::PageBack ? +10 : -10);
+        continue;
+      }
+#endif
       const bool leftIsPrev = !leftRightSwapped;
       if ((ev.button == MappedInputManager::Button::PageBack && SETTINGS.btnShortPageBack == BA::BTN_DEFAULT) ||
           (ev.button == MappedInputManager::Button::Left && SETTINGS.btnShortLeft == BA::BTN_DEFAULT && leftIsPrev) ||
@@ -9333,7 +9351,30 @@ void EpubReaderActivity::prefetchTtsChapter() {
   }
 }
 
+void EpubReaderActivity::adjustTtsVolume(const int delta) {
+  TTS_SETTINGS.ensureLoaded();
+  const int next = std::clamp<int>(static_cast<int>(TTS_SETTINGS.getVolume()) + delta, 0, 100);
+  TtsEngine::getInstance().setVolume(static_cast<uint8_t>(next));
+  volumeDirty_ = true;
+  char buf[32];
+  snprintf(buf, sizeof(buf), "Volume: %d%%", next);
+  {
+    RenderLock lock(*this);
+    GUI.drawPopup(renderer, buf);
+  }
+  const unsigned long hideAt = millis() + 1500UL;
+  volumePopupHideAtMs_ = hideAt == 0 ? 1 : hideAt;
+}
+
 void EpubReaderActivity::serviceTts() {
+  if (volumePopupHideAtMs_ != 0 && static_cast<long>(millis() - volumePopupHideAtMs_) >= 0) {
+    volumePopupHideAtMs_ = 0;
+    if (volumeDirty_) {
+      volumeDirty_ = false;
+      TTS_SETTINGS.saveToFile();
+    }
+    handleForcedRefresh(HalDisplay::FAST_REFRESH);
+  }
   if (!ttsActive_) return;
   if (ttsPendingResume_) {
     if (section && !section->hasActiveBuild() && !RenderLock::peek()) {

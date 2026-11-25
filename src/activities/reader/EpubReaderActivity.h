@@ -1493,6 +1493,9 @@ class EpubReaderActivity final : public Activity {
  private:
   bool ttsActive_ = false;
   bool ttsPendingResume_ = false;
+  unsigned long volumePopupHideAtMs_ = 0;
+  bool volumeDirty_ = false;
+  void adjustTtsVolume(int delta);
   void startTtsReading();
   void stopTtsReading();
   void prefetchTtsChapter();
