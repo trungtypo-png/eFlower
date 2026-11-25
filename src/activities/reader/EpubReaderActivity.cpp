@@ -9330,10 +9330,6 @@ void EpubReaderActivity::serviceTts() {
   }
   auto& tts = TtsEngine::getInstance();
   tts.tick();
-  if (!tts.isActive()) {
-    ttsActive_ = false;
-    return;
-  }
   if (tts.takePageFinished()) {
     if (!TTS_SETTINGS.getAutoPageTurn()) {
       ttsActive_ = false;
@@ -9347,6 +9343,10 @@ void EpubReaderActivity::serviceTts() {
         ttsPendingResume_ = true;
       }
     }
+    return;
+  }
+  if (!tts.isActive()) {
+    ttsActive_ = false;
   }
 }
 #endif

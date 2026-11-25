@@ -13,6 +13,7 @@ class TtsSettingsActivity final : public UiListActivity {
 
   bool usesWifi() const override { return true; }
   void onEnter() override;
+  void loop() override;
 
  private:
   static constexpr int kRowCount = 11;
@@ -24,6 +25,7 @@ class TtsSettingsActivity final : public UiListActivity {
 
   void rebuildRows();
 
+  bool watchingStatus_ = false;
   std::string statusMsg_;
   std::string rowLabels_[kRowCount];
   std::string rowSubtitles_[kRowCount];

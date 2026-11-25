@@ -27,6 +27,7 @@ CACHE_MAX_BYTES = int(os.environ.get("TTS_CACHE_MAX_MB", "500")) * 1024 * 1024
 MAX_TEXT_CHARS = 80000
 CHUNK_MAX_CHARS = 3500
 MAX_CONCURRENT = int(os.environ.get("TTS_MAX_CONCURRENT", "4"))
+SAMPLE_TEXT = "Xin chào, đây là giọng đọc thử trên Metalio."
 
 CURATED_VOICES = [
     {"id": "vi-VN-HoaiMyNeural", "name": "Vietnamese (Hoai My)", "lang": "vi-VN"},
@@ -249,11 +250,51 @@ async def handle_tts(request: web.Request) -> web.Response:
     )
 
 
+async def handle_sample(request: web.Request) -> web.Response:
+    if not authorized(request):
+        return web.json_response({"error": "unauthorized"}, status=401)
+    voice = str(request.query.get("voice") or DEFAULT_VOICE).strip()
+    rate = normalize_rate(request.query.get("rate"))
+    fmt = str(request.query.get("format") or "adpcm").strip().lower()
+    if fmt not in ("adpcm", "pcm"):
+        fmt = "adpcm"
+    key = cache_key(voice, rate, fmt, SAMPLE_TEXT)
+    cached_path = CACHE_DIR / f"{key}.wav"
+    if cached_path.exists():
+        os.utime(cached_path, None)
+        return web.Response(
+            body=cached_path.read_bytes(),
+            status=200,
+            content_type="audio/wav",
+            headers={"X-TTS-Cache": "HIT"},
+        )
+    data = await synthesize_wav(SAMPLE_TEXT, voice, rate, fmt, cached_path)
+    return web.Response(
+        body=data,
+        status=200,
+        content_type="audio/wav",
+        headers={"X-TTS-Cache": "MISS"},
+    )
+
+
+async def prewarm_sample(_app: web.Application) -> None:
+    try:
+        key = cache_key(DEFAULT_VOICE, "+0%", "adpcm", SAMPLE_TEXT)
+        cached_path = CACHE_DIR / f"{key}.wav"
+        if not cached_path.exists():
+            await synthesize_wav(SAMPLE_TEXT, DEFAULT_VOICE, "+0%", "adpcm", cached_path)
+            log.info("Pre-warmed sample TTS cache: %s", cached_path.name)
+    except Exception as exc:
+        log.warning("Sample pre-warm skipped: %s", exc)
+
+
 def create_app() -> web.Application:
     app = web.Application(client_max_size=1024 * 1024)
     app.router.add_get("/health", handle_health)
     app.router.add_get("/voices", handle_voices)
+    app.router.add_get("/sample", handle_sample)
     app.router.add_post("/tts", handle_tts)
+    app.on_startup.append(prewarm_sample)
     return app
 
 

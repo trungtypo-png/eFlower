@@ -24,6 +24,20 @@ void TtsSettingsActivity::onEnter() {
   requestUpdate();
 }
 
+void TtsSettingsActivity::loop() {
+  UiListActivity::loop();
+  if (!watchingStatus_) return;
+  auto& tts = TtsEngine::getInstance();
+  const std::string live = tts.statusText();
+  if (!live.empty() && live != statusMsg_) {
+    statusMsg_ = live;
+    requestUpdate();
+  }
+  if (!tts.isActive() && !tts.isPrefetching()) {
+    watchingStatus_ = false;
+  }
+}
+
 void TtsSettingsActivity::rebuildRows() {
   char buf[64];
   int n = 0;
@@ -162,9 +176,10 @@ void TtsSettingsActivity::activateIndex(const int index) {
       if (TTS_SETTINGS.getServerUrl().empty()) {
         statusMsg_ = "Set Server URL first!";
       } else {
-        statusMsg_ = TtsEngine::getInstance().speakTestText("Xin chào, đây là giọng đọc thử trên Metalio.")
-                         ? "Playing test..."
-                         : "TTS failed";
+        auto& tts = TtsEngine::getInstance();
+        const bool ok = tts.speakTestText("Xin chào, đây là giọng đọc thử trên Metalio.");
+        watchingStatus_ = ok;
+        statusMsg_ = ok ? tts.statusText() : "TTS failed";
       }
       break;
     case 10: {

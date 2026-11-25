@@ -5,6 +5,7 @@
 #include <Epub/Page.h>
 #include <Epub/blocks/TextBlock.h>
 #include <HalClock.h>
+#include <HalPowerManager.h>
 #include <HalStorage.h>
 #include <Logging.h>
 #include <SecureHttpClient.h>
@@ -290,7 +291,6 @@ bool TtsEngine::speakTestText(const std::string& text) {
   job.page = 0;
   job.text = text;
   job.cachePath = std::string(kTtsCacheRoot) + "/test_" + formatHex32(fnv1a32(text + TTS_SETTINGS.getVoice())) + ".wav";
-  Storage.remove(job.cachePath.c_str());
   return startPlayback("_test", 0, {job});
 }
 
@@ -331,29 +331,63 @@ void TtsEngine::prefetchTaskEntry(void* arg) {
 }
 
 void TtsEngine::runPrefetchTask(std::vector<PageJob> jobs) {
+  HalPowerManager::Lock powerLock;
   bool broughtUpWifi = false;
   if (WiFi.status() != WL_CONNECTED) {
-    const auto& creds = WifiCredentialStore::getInstance().getCredentials();
+    auto& wifiStore = WifiCredentialStore::getInstance();
+    if (wifiStore.getCredentials().empty()) {
+      wifiStore.loadFromFile();
+    }
+    const auto& rawCreds = wifiStore.getCredentials();
+    std::vector<const WifiCredential*> orderedCreds;
+    orderedCreds.reserve(rawCreds.size());
+    const std::string& lastSsid = wifiStore.getLastConnectedSsid();
+    if (!lastSsid.empty()) {
+      if (const auto* last = wifiStore.findCredential(lastSsid)) {
+        orderedCreds.push_back(last);
+      }
+    }
+    for (const auto& c : rawCreds) {
+      if (!c.ssid.empty() && c.ssid != lastSsid) {
+        orderedCreds.push_back(&c);
+      }
+    }
+    if (orderedCreds.empty()) {
+      std::lock_guard<std::mutex> lock(mutex_);
+      statusText_ = "No saved Wi-Fi";
+      waitingForFirstPage_ = false;
+      active_ = audio_.isPlaying();
+      return;
+    }
+
+    const bool startedRadio = WiFi.getMode() == WIFI_MODE_NULL;
     bool connected = false;
-    WiFi.mode(WIFI_STA);
-    WiFi.setSleep(false);
-    for (const auto& cred : creds) {
+    WiFi.persistent(false);
+    if (WiFi.getMode() != WIFI_STA) {
+      WiFi.mode(WIFI_STA);
+    }
+    WiFi.setSleep(WIFI_PS_NONE);
+    for (const auto* cred : orderedCreds) {
       if (stopRequested_) break;
-      if (cred.ssid.empty()) continue;
-      WiFi.begin(cred.ssid.c_str(), cred.password.c_str());
-      const unsigned long deadline = millis() + 12000UL;
+      LOG_INF("TTS", "Connecting Wi-Fi SSID: %s", cred->ssid.c_str());
+      WiFi.begin(cred->ssid.c_str(), cred->password.c_str());
+      const unsigned long deadline = millis() + 15000UL;
       while (millis() < deadline && !stopRequested_) {
         if (WiFi.status() == WL_CONNECTED) {
           connected = true;
           broughtUpWifi = true;
           break;
         }
-        vTaskDelay(pdMS_TO_TICKS(100));
+        vTaskDelay(pdMS_TO_TICKS(150));
       }
       if (connected) break;
+      LOG_INF("TTS", "Wi-Fi connect timeout/fail (%d) for %s", static_cast<int>(WiFi.status()), cred->ssid.c_str());
       WiFi.disconnect(false);
     }
     if (!connected) {
+      if (startedRadio) {
+        WiFi.mode(WIFI_OFF);
+      }
       std::lock_guard<std::mutex> lock(mutex_);
       statusText_ = "Wi-Fi connect failed";
       waitingForFirstPage_ = false;
@@ -362,7 +396,7 @@ void TtsEngine::runPrefetchTask(std::vector<PageJob> jobs) {
     }
   }
 
-  WiFi.setSleep(false);
+  WiFi.setSleep(WIFI_PS_NONE);
   const std::string baseUrl = TTS_SETTINGS.getServerUrl();
   const std::string apiKey = TTS_SETTINGS.getApiKey();
   const std::string voice = TTS_SETTINGS.getVoice();

@@ -84,6 +84,9 @@
 #include "util/SerialLineBuffer.h"
 #include "util/Timezones.h"
 #include "util/WakeTrace.h"
+#if FREEINK_CAP_AUDIO
+#include "tts/TtsEngine.h"
+#endif
 
 #ifdef ENABLE_BOOT_HEAP_DIAGNOSTICS
 #include <BootHeapProbe.h>
@@ -2451,8 +2454,8 @@ void loop() {
     // cannot both run its action and fall through as a page turn.
     {
       BA gestureAction = BA::BTN_DEFAULT;
-      const bool lightPanelOwnsTouch = BoardConfig::isMetalioEInk4Plus() &&
-                                      strcmp(activityManager.currentActivityName(), "FrontlightPanel") == 0;
+      const bool lightPanelOwnsTouch =
+          BoardConfig::isMetalioEInk4Plus() && strcmp(activityManager.currentActivityName(), "FrontlightPanel") == 0;
       if (!lightPanelOwnsTouch &&
           gestureEventManager.consumeAction(gestureAction, activityManager.currentIsReaderActivity(),
                                             mirrorLeftRight) &&
@@ -2468,6 +2471,9 @@ void loop() {
 
   // After the activity's pass, so a pending CMD:IDLE sees what it queued.
   SerialTestApi::service();
+#if FREEINK_CAP_AUDIO
+  TtsEngine::getInstance().tick();
+#endif
   switch (SerialTestApi::takePowerRequest()) {
     case SerialTestApi::PowerRequest::None:
       break;
