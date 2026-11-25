@@ -46,6 +46,9 @@
 #include "settings/SettingsSubmenuActivity.h"
 #include "util/FlashLayoutNoticeActivity.h"
 #include "util/FrontlightPanelActivity.h"
+#if CP_TOUCH_UI && FREEINK_CAP_AUDIO
+#include "util/VolumePanelActivity.h"
+#endif
 #include "util/FullScreenMessageActivity.h"
 #include "util/SerialCommandGrammar.h"
 #include "weather/WeatherActivity.h"
@@ -966,6 +969,23 @@ void ActivityManager::openLightPanel() {
                                           [](const ActivityResult&) {});
   LOG_DBG("TCH", "Opened reading light");
 }
+
+#if CP_TOUCH_UI && FREEINK_CAP_AUDIO
+void ActivityManager::openVolumePanel() {
+  if (currentActivity == nullptr) return;
+  const std::string& name = currentActivity->getName();
+  if (name == "VolumePanel" || name == "KeyboardEntry") return;
+  {
+    RenderLock lock;
+    renderer.syncWriteBufferFromDisplayed();
+    currentActivity->prepareFramebufferForCapture();
+  }
+  framebufferPreparedThisTick = true;
+  mappedInput.suppressTouchContact();
+  currentActivity->startActivityForResult(std::make_unique<VolumePanelActivity>(renderer, mappedInput),
+                                          [](const ActivityResult&) {});
+}
+#endif
 
 void ActivityManager::dispatchListTap() {
   if (!mappedInput.hasTouch()) return;

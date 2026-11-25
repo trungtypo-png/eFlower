@@ -146,7 +146,10 @@ struct ReaderBarsResult {
     SyncPull,
     SyncPush,
     Light,
-    Tts
+    Tts,
+    TtsVoice,
+    TtsSpeed,
+    TtsPrefetch
   };
   Action action = Action::None;
   // Action::Orientation: the one chosen, a CrossPointSettings::ORIENTATION.

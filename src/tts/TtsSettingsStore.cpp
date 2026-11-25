@@ -19,11 +19,64 @@ void TtsSettingsStore::setServerUrl(const std::string& url) {
   }
 }
 
-void TtsSettingsStore::setRatePercent(const int8_t pct) { ratePercent = std::clamp<int8_t>(pct, -50, 100); }
+void TtsSettingsStore::setRatePercent(const int8_t pct) {
+  ratePercent = std::clamp<int8_t>(pct, -50, 100);
+  speedX100 = static_cast<uint16_t>(std::clamp<int>(100 + ratePercent, 50, 200));
+}
 
 std::string TtsSettingsStore::getRateString() const {
   char buf[12];
   snprintf(buf, sizeof(buf), "%+d%%", static_cast<int>(ratePercent));
+  return std::string(buf);
+}
+
+void TtsSettingsStore::setSpeedX100(const uint16_t val) {
+  speedX100 = std::clamp<uint16_t>(val, 50, 200);
+  ratePercent = static_cast<int8_t>(static_cast<int>(speedX100) - 100);
+}
+
+std::string TtsSettingsStore::getSpeedString() const {
+  char buf[16];
+  snprintf(buf, sizeof(buf), "%u.%02ux", static_cast<unsigned>(speedX100 / 100),
+           static_cast<unsigned>(speedX100 % 100));
+  return std::string(buf);
+}
+
+void TtsSettingsStore::setEmotionLevel(const uint8_t level) { emotionLevel = (level == 2 || level == 3) ? level : 0; }
+
+void TtsSettingsStore::cycleEmotionLevel() {
+  if (emotionLevel == 0) {
+    emotionLevel = 2;
+  } else if (emotionLevel == 2) {
+    emotionLevel = 3;
+  } else {
+    emotionLevel = 0;
+  }
+}
+
+const char* TtsSettingsStore::getEmotionLabel() const {
+  if (emotionLevel == 2) return "LEVEL 2";
+  if (emotionLevel == 3) return "LEVEL 3";
+  return "OFF";
+}
+
+void TtsSettingsStore::setSceneToneX100(const uint16_t val) { sceneToneX100 = std::clamp<uint16_t>(val, 0, 200); }
+
+std::string TtsSettingsStore::getSceneToneString() const {
+  char buf[16];
+  snprintf(buf, sizeof(buf), "%u.%u", static_cast<unsigned>(sceneToneX100 / 100),
+           static_cast<unsigned>((sceneToneX100 % 100) / 10));
+  return std::string(buf);
+}
+
+void TtsSettingsStore::setVoiceVarianceX100(const uint16_t val) {
+  voiceVarianceX100 = std::clamp<uint16_t>(val, 0, 200);
+}
+
+std::string TtsSettingsStore::getVoiceVarianceString() const {
+  char buf[16];
+  snprintf(buf, sizeof(buf), "%u.%u", static_cast<unsigned>(voiceVarianceX100 / 100),
+           static_cast<unsigned>((voiceVarianceX100 % 100) / 10));
   return std::string(buf);
 }
 
@@ -64,11 +117,20 @@ bool TtsSettingsStore::loadFromFile() {
   if (doc["apiKey"].is<const char*>()) apiKey = doc["apiKey"].as<const char*>();
   if (doc["voice"].is<const char*>()) setVoice(doc["voice"].as<const char*>());
   if (doc["ratePercent"].is<int>()) setRatePercent(static_cast<int8_t>(doc["ratePercent"].as<int>()));
+  if (doc["speedX100"].is<int>()) setSpeedX100(static_cast<uint16_t>(doc["speedX100"].as<int>()));
+  if (doc["emotionLevel"].is<int>()) setEmotionLevel(static_cast<uint8_t>(doc["emotionLevel"].as<int>()));
+  if (doc["sceneToneX100"].is<int>()) setSceneToneX100(static_cast<uint16_t>(doc["sceneToneX100"].as<int>()));
+  if (doc["voiceVarianceX100"].is<int>()) {
+    setVoiceVarianceX100(static_cast<uint16_t>(doc["voiceVarianceX100"].as<int>()));
+  }
   if (doc["volume"].is<int>()) setVolume(static_cast<uint8_t>(doc["volume"].as<int>()));
   if (doc["outputMode"].is<int>()) setOutputMode(static_cast<uint8_t>(doc["outputMode"].as<int>()));
   if (doc["btDeviceMac"].is<const char*>()) btDeviceMac = doc["btDeviceMac"].as<const char*>();
   if (doc["btDeviceName"].is<const char*>()) btDeviceName = doc["btDeviceName"].as<const char*>();
   if (doc["autoPageTurn"].is<bool>()) autoPageTurn = doc["autoPageTurn"].as<bool>();
+  if (doc["announceChapterEnd"].is<bool>()) announceChapterEnd = doc["announceChapterEnd"].as<bool>();
+  if (doc["autoPrefetchChapter"].is<bool>()) autoPrefetchChapter = doc["autoPrefetchChapter"].as<bool>();
+  if (doc["aiKeyForTts"].is<bool>()) aiKeyForTts = doc["aiKeyForTts"].as<bool>();
   if (doc["keepRollingChapters"].is<int>()) {
     setKeepRollingChapters(static_cast<uint8_t>(doc["keepRollingChapters"].as<int>()));
   }
@@ -83,11 +145,18 @@ bool TtsSettingsStore::saveToFile() const {
   doc["apiKey"] = apiKey;
   doc["voice"] = voice;
   doc["ratePercent"] = static_cast<int>(ratePercent);
+  doc["speedX100"] = static_cast<int>(speedX100);
+  doc["emotionLevel"] = static_cast<int>(emotionLevel);
+  doc["sceneToneX100"] = static_cast<int>(sceneToneX100);
+  doc["voiceVarianceX100"] = static_cast<int>(voiceVarianceX100);
   doc["volume"] = static_cast<int>(volume);
   doc["outputMode"] = static_cast<int>(outputMode);
   doc["btDeviceMac"] = btDeviceMac;
   doc["btDeviceName"] = btDeviceName;
   doc["autoPageTurn"] = autoPageTurn;
+  doc["announceChapterEnd"] = announceChapterEnd;
+  doc["autoPrefetchChapter"] = autoPrefetchChapter;
+  doc["aiKeyForTts"] = aiKeyForTts;
   doc["keepRollingChapters"] = static_cast<int>(keepRollingChapters);
   doc["maxStorageMb"] = static_cast<int>(maxStorageMb);
   return JsonFile::save("TTS", FILE_PATH, doc);

@@ -323,6 +323,9 @@ class ActivityManager {
   // so a swipe is the only gesture that can serve both.
   void dispatchLightPanelGesture();
   void openLightPanel();
+#if CP_TOUCH_UI && FREEINK_CAP_AUDIO
+  void openVolumePanel();
+#endif
   // Turn a tap on the on-screen button-hint strip into the button press it depicts, so the
   // four labels at the bottom work as touch targets on every screen that draws them. Runs
   // after the current activity's loop() so screens that handle touch themselves win; see

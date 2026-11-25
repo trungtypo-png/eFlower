@@ -61,9 +61,9 @@ class ReaderBarsController final : private UiAppHost {
     bool ttsActive = false;
   };
 
-  // What one input pass asks of the host: nothing, a redraw, the Layout tab's values applied, or the bars gone,
-  // result() saying what the reader does next.
-  enum class Event : uint8_t { None, Redraw, LayoutChanged, Closed };
+  // What one input pass asks of the host: nothing, a redraw, a redraw with the page underneath restored,
+  // the Layout tab's values applied, or the bars gone, result() saying what the reader does next.
+  enum class Event : uint8_t { None, Redraw, RedrawWithPage, LayoutChanged, Closed };
 
   ReaderBarsController(GfxRenderer& renderer, Info info);
 
@@ -141,9 +141,16 @@ class ReaderBarsController final : private UiAppHost {
   bool fontPending() const { return fontWaits_ && layout.font != info.bookValues.font; }
   // What the last input pass did, for loop() to report; and the result once the bars closed.
   bool redraw_ = false;
+  bool pageRedraw_ = false;
   bool layoutChanged_ = false;
   bool closed_ = false;
   ReaderBarsResult result_{};
+#if FREEINK_CAP_AUDIO
+  mutable char ttsToggleLabel_[20]{};
+  mutable char ttsVoiceLabel_[48]{};
+  mutable char ttsSpeedLabel_[24]{};
+  mutable char ttsEmotionLabel_[24]{};
+#endif
 
   void handleInput(MappedInputManager& mappedInput);
   void close(ReaderBarsResult::Action action);

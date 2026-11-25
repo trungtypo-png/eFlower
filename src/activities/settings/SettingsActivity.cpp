@@ -42,6 +42,9 @@ bool SettingsActivity::releaseBuriedState() {
   std::vector<SettingInfo>().swap(readerSettings);
   std::vector<SettingInfo>().swap(controlsSettings);
   std::vector<SettingInfo>().swap(systemSettings);
+#if FREEINK_CAP_AUDIO
+  std::vector<SettingInfo>().swap(ttsSettings);
+#endif
   std::vector<SettingInfo::SubmenuData>().swap(submenuData);
   for (std::string& label : windowLabels) std::string().swap(label);
   for (std::string& value : windowValues) std::string().swap(value);
@@ -87,6 +90,9 @@ void SettingsActivity::buildRows() {
   readerSettings.clear();
   controlsSettings.clear();
   systemSettings.clear();
+#if FREEINK_CAP_AUDIO
+  ttsSettings.clear();
+#endif
   submenuData.clear();
   displaySettings.reserve(20);
   readerSettings.reserve(30);
@@ -259,6 +265,12 @@ void SettingsActivity::buildRows() {
   addToMoved(systemSettings, std::move(SettingInfo::Action(StrId::STR_FONT_SCALING_TEST, SettingAction::FontScalingTest)
                                            .withSubcategory(StrId::STR_MENU_SYS_SYSTEM)));
 
+#if FREEINK_CAP_AUDIO
+  addToMoved(ttsSettings, std::move(SettingInfo::Action(StrId::STR_TTS_SETTINGS, SettingAction::TtsSettings)
+                                        .withSubcategory(StrId::STR_CAT_TTS)));
+  SettingInfo::groupRows(ttsSettings, submenuData);
+#endif
+
   // Each tab ends up holding exactly the rows it will show, grouped under its headings; the same
   // goes for each submenu's own rows.
   SettingInfo::groupRows(displaySettings, submenuData);
@@ -290,6 +302,11 @@ void SettingsActivity::enterCategory(const int categoryIndex) {
     case 3:
       currentSettings = &systemSettings;
       break;
+#if FREEINK_CAP_AUDIO
+    case 4:
+      currentSettings = &ttsSettings;
+      break;
+#endif
   }
   settingsCount = static_cast<int>(currentSettings->size());
   listTapActivation.reset();

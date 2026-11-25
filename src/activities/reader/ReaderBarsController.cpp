@@ -17,6 +17,9 @@
 #include "activities/RenderLock.h"
 #include "components/UIThemeTokens.h"
 #include "util/SerialCommandGrammar.h"
+#if FREEINK_CAP_AUDIO
+#include "tts/TtsSettingsStore.h"
+#endif
 
 namespace fui = freeink::ui;
 using namespace ReaderBarsLayout;
@@ -145,11 +148,27 @@ void ReaderBarsController::fillList(ReaderBarsLayout::Model& model, const Panel 
   };
   switch (which) {
     case Panel::Navigation:
+#if FREEINK_CAP_AUDIO
+      TTS_SETTINGS.ensureLoaded();
+      snprintf(ttsToggleLabel_, sizeof(ttsToggleLabel_), "%s", info.ttsActive ? "TTS: Stop" : "TTS: Start");
+      model.list[count++] = {ttsToggleLabel_, Button::Tts, info.ttsActive};
+      {
+        const std::string& v = TTS_SETTINGS.getVoice();
+        snprintf(ttsVoiceLabel_, sizeof(ttsVoiceLabel_), "Voice: %.24s", v.c_str());
+        model.list[count++] = {ttsVoiceLabel_, Button::TtsVoice, false};
+      }
+      snprintf(ttsSpeedLabel_, sizeof(ttsSpeedLabel_), "Speed: %s", TTS_SETTINGS.getSpeedString().c_str());
+      model.list[count++] = {ttsSpeedLabel_, Button::TtsSpeed, false};
+      snprintf(ttsEmotionLabel_, sizeof(ttsEmotionLabel_), "Emotion: %s", TTS_SETTINGS.getEmotionLabel());
+      model.list[count++] = {ttsEmotionLabel_, Button::TtsEmotion, false};
+      model.list[count++] = {"Prefetch Ch.", Button::TtsPrefetch, false};
+#else
       add(StrId::STR_SELECT_CHAPTER, Button::Chapters, false);
       add(StrId::STR_STARRED_PAGES, Button::StarredPages, false);
       if (info.hasPrintedPages) add(StrId::STR_GO_TO_PRINTED_PAGE, Button::PrintedPage, false);
       add(StrId::STR_SEARCH, Button::Search, false);
       add(StrId::STR_GO_HOME_BUTTON, Button::GoHome, false);
+#endif
       break;
     case Panel::Orientation: {
       // CrossPointSettings::ORIENTATION's order, which Button follows from Portrait.
@@ -241,7 +260,53 @@ void ReaderBarsController::buildBars(UiScreen& screen) {
         (panel == Panel::Navigation && tab == Tab::Navigation) ||
         (panel == Panel::Orientation && tab == Tab::Orientation) || (focus == Focus::Tabs && tab == focusedTab);
   }
-  const fui::TabBarProps props = ListTabBar::props(screen, tabs, kTabCount, ACTION_TAB, focus == Focus::Tabs);
+  fui::TabBarProps props = ListTabBar::props(screen, tabs, kTabCount, ACTION_TAB, focus == Focus::Tabs);
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  props.iconSize = 56;
+  props.iconPainter = [](fui::DrawTarget& target, const fui::Rect rect, const fui::TabItem& tab, const uint8_t index,
+                         void*) -> bool {
+    const fui::Paint ink = fui::Paint::solid(tab.selected ? fui::Color::White : fui::Color::Black);
+    if (index == 0) {
+      // Crisp vector Speaker + 2 Sound Waves for Tab 0 (TTS)
+      const int16_t cx = static_cast<int16_t>(rect.x + rect.width / 2);
+      const int16_t cy = static_cast<int16_t>(rect.y + rect.height / 2);
+      target.fill(fui::Rect{static_cast<int16_t>(cx - 18), static_cast<int16_t>(cy - 8), 10, 16}, ink);
+      target.triangle(fui::Point{static_cast<int16_t>(cx - 9), static_cast<int16_t>(cy - 8)},
+                      fui::Point{static_cast<int16_t>(cx + 3), static_cast<int16_t>(cy - 18)},
+                      fui::Point{static_cast<int16_t>(cx + 3), static_cast<int16_t>(cy + 18)}, ink);
+      target.triangle(fui::Point{static_cast<int16_t>(cx - 9), static_cast<int16_t>(cy - 8)},
+                      fui::Point{static_cast<int16_t>(cx - 9), static_cast<int16_t>(cy + 8)},
+                      fui::Point{static_cast<int16_t>(cx + 3), static_cast<int16_t>(cy + 18)}, ink);
+      target.fill(fui::Rect{static_cast<int16_t>(cx + 9), static_cast<int16_t>(cy - 9), 4, 18}, ink, 2);
+      target.fill(fui::Rect{static_cast<int16_t>(cx + 16), static_cast<int16_t>(cy - 15), 4, 30}, ink, 2);
+      return true;
+    }
+    if (!tab.icon) return false;
+    // Scale 32x32 bitmap by 2x (64x64 or clipped to rect) for sharp high-DPI e-ink tabs.
+    const int scale = 2;
+    const int w = tab.icon.width;
+    const int h = tab.icon.height;
+    const int ox = rect.x + (rect.width - w * scale) / 2;
+    const int oy = rect.y + (rect.height - h * scale) / 2;
+    const uint8_t* bits = tab.icon.data;
+    const int stride = (w + 7) / 8;
+    for (int y = 0; y < h; ++y) {
+      int runStart = -1;
+      for (int x = 0; x <= w; ++x) {
+        const bool on = (x < w) && ((bits[y * stride + (x >> 3)] & (0x80 >> (x & 7))) == 0);
+        if (on && runStart < 0) {
+          runStart = x;
+        } else if (!on && runStart >= 0) {
+          target.fill(fui::Rect{static_cast<int16_t>(ox + runStart * scale), static_cast<int16_t>(oy + y * scale),
+                                static_cast<int16_t>((x - runStart) * scale), static_cast<int16_t>(scale)},
+                      ink);
+          runStart = -1;
+        }
+      }
+    }
+    return true;
+  };
+#endif
   const ReaderLayoutSheet::Model sheet = sheetModel();
   ReaderBarsLayout::Model bars = model();
   bars.layout = &sheet;
@@ -304,12 +369,19 @@ void ReaderBarsController::openTab(const Tab tab) {
         close(wanted == Panel::Navigation ? ReaderBarsResult::Action::Contents : ReaderBarsResult::Action::More);
         return;
       }
-      // A panel closing, or giving way to the other, would have to bring back the page it covered: the reader draws
-      // it instead. The other panel's tab closes the bars too: the next open shows it.
-      if (panel != Panel::None) {
-        close(ReaderBarsResult::Action::None);
+      // Tapping the already-open tab collapses its panel while keeping the bars open;
+      // tapping a different tab switches panels directly without closing the bars.
+      if (panel == wanted) {
+        {
+          RenderLock lock;
+          panel = Panel::None;
+          if (focus != Focus::None) focus = Focus::Tabs;
+        }
+        pageRedraw_ = true;
+        redraw_ = true;
         return;
       }
+      const bool hadPanel = (panel != Panel::None);
       {
         RenderLock lock;
         panel = wanted;
@@ -320,6 +392,7 @@ void ReaderBarsController::openTab(const Tab tab) {
           focus = wanted == Panel::Progress ? Focus::GoTo : wanted == Panel::Layout ? Focus::Layout : Focus::List;
         }
       }
+      if (hadPanel) pageRedraw_ = true;
       redraw_ = true;
       return;
     }
@@ -388,6 +461,23 @@ void ReaderBarsController::pressButton(const Button button) {
       return;
     case Button::Tts:
       close(ReaderBarsResult::Action::Tts);
+      return;
+    case Button::TtsVoice:
+      close(ReaderBarsResult::Action::TtsVoice);
+      return;
+    case Button::TtsSpeed:
+      close(ReaderBarsResult::Action::TtsSpeed);
+      return;
+    case Button::TtsEmotion:
+#if FREEINK_CAP_AUDIO
+      TTS_SETTINGS.ensureLoaded();
+      TTS_SETTINGS.cycleEmotionLevel();
+      TTS_SETTINGS.saveToFile();
+      redraw_ = true;
+#endif
+      return;
+    case Button::TtsPrefetch:
+      close(ReaderBarsResult::Action::TtsPrefetch);
       return;
     case Button::PrevChapter:
       close(ReaderBarsResult::Action::PrevChapter);
@@ -738,8 +828,12 @@ void ReaderBarsController::handleInput(MappedInputManager& mappedInput) {
 ReaderBarsController::Event ReaderBarsController::loop(MappedInputManager& mappedInput) {
   handleInput(mappedInput);
   if (closed_) return Event::Closed;
-  const Event event = layoutChanged_ ? Event::LayoutChanged : redraw_ ? Event::Redraw : Event::None;
+  const Event event = layoutChanged_ ? Event::LayoutChanged
+                      : pageRedraw_  ? Event::RedrawWithPage
+                      : redraw_      ? Event::Redraw
+                                     : Event::None;
   layoutChanged_ = false;
+  pageRedraw_ = false;
   redraw_ = false;
   return event;
 }

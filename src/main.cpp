@@ -86,6 +86,7 @@
 #include "util/WakeTrace.h"
 #if FREEINK_CAP_AUDIO
 #include "tts/TtsEngine.h"
+#include "tts/TtsSettingsStore.h"
 #endif
 
 #ifdef ENABLE_BOOT_HEAP_DIAGNOSTICS
@@ -2385,6 +2386,17 @@ void loop() {
         }
         case BA::BTN_LIGHT_WARMER:
         case BA::BTN_LIGHT_COOLER: {
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS && FREEINK_CAP_AUDIO
+          if (activityManager.currentIsReaderActivity()) {
+            const int delta = (static_cast<BA>(action) == BA::BTN_LIGHT_WARMER) ? 10 : -10;
+            TTS_SETTINGS.ensureLoaded();
+            const int next = std::clamp<int>(static_cast<int>(TTS_SETTINGS.getVolume()) + delta, 0, 100);
+            TtsEngine::getInstance().setVolume(static_cast<uint8_t>(next));
+            TTS_SETTINGS.saveToFile();
+            activityManager.openVolumePanel();
+            return true;
+          }
+#endif
           const int delta =
               (static_cast<BA>(action) == BA::BTN_LIGHT_WARMER) ? LIGHT_STEP_PERCENT : -LIGHT_STEP_PERCENT;
           SETTINGS.frontlightWarmth = Frontlight.setWarmthDelta(delta);

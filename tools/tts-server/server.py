@@ -39,6 +39,27 @@ CURATED_VOICES = [
     {"id": "zh-CN-XiaoxiaoNeural", "name": "Chinese (Xiaoxiao)", "lang": "zh-CN"},
 ]
 
+QREADER_EDGE_FALLBACK = {
+    "Phạm Tuyên": "vi-VN-NamMinhNeural",
+    "Thái Sơn": "vi-VN-NamMinhNeural",
+    "Xuân Vĩnh": "vi-VN-NamMinhNeural",
+    "Thanh Bình": "vi-VN-NamMinhNeural",
+    "Trúc Ly": "vi-VN-HoaiMyNeural",
+    "Ngọc Linh": "vi-VN-HoaiMyNeural",
+    "Đoan Trang": "vi-VN-HoaiMyNeural",
+    "Thục Đoan": "vi-VN-HoaiMyNeural",
+    "Quang Sơn": "vi-VN-NamMinhNeural",
+    "Ngọc Trân": "vi-VN-HoaiMyNeural",
+    "Mỹ Duyên": "vi-VN-HoaiMyNeural",
+    "Quỳnh Anh": "vi-VN-HoaiMyNeural",
+    "Đức Trí": "vi-VN-NamMinhNeural",
+    "Kim Thanh": "vi-VN-HoaiMyNeural",
+    "Ngọc Huyền": "vi-VN-HoaiMyNeural",
+    "Adam": "vi-VN-NamMinhNeural",
+}
+
+DEVICE_LINKS: dict[str, dict] = {}
+
 SYNTH_SEM = asyncio.Semaphore(MAX_CONCURRENT)
 INFLIGHT: dict[str, asyncio.Future] = {}
 RATE_RE = re.compile(r"^[+-]\d{1,3}%$")
@@ -71,9 +92,9 @@ def authorized(request: web.Request) -> bool:
     return False
 
 
-def cache_key(voice: str, rate: str, fmt: str, text: str) -> str:
+def cache_key(voice: str, rate: str, fmt: str, text: str, emotion_level: int = 0, scene_tone: str = "1.0", voice_variance: str = "0.7") -> str:
     h = hashlib.sha256()
-    h.update(f"{voice}|{rate}|{fmt}|{text}".encode("utf-8"))
+    h.update(f"{voice}|{rate}|{fmt}|e{emotion_level}|s{scene_tone}|v{voice_variance}|{text}".encode("utf-8"))
     return h.hexdigest()
 
 
@@ -214,12 +235,22 @@ async def handle_tts(request: web.Request) -> web.Response:
         text = text[:MAX_TEXT_CHARS]
 
     voice = str(payload.get("voice") or DEFAULT_VOICE).strip()
+    edge_voice = QREADER_EDGE_FALLBACK.get(voice, voice)
     rate = normalize_rate(payload.get("rate"))
+    if payload.get("speed") is not None:
+        try:
+            spd = max(0.5, min(2.0, float(payload["speed"])))
+            rate = normalize_rate(int(round((spd - 1.0) * 100)))
+        except (TypeError, ValueError):
+            pass
+    emotion_level = int(payload.get("emotion_level") or 0)
+    scene_tone = str(payload.get("scene_tone") or "1.0").strip()
+    voice_variance = str(payload.get("voice_variance") or "0.7").strip()
     fmt = str(payload.get("format") or "adpcm").strip().lower()
     if fmt not in ("adpcm", "pcm"):
         fmt = "adpcm"
 
-    key = cache_key(voice, rate, fmt, text)
+    key = cache_key(voice, rate, fmt, text, emotion_level, scene_tone, voice_variance)
     cached_path = CACHE_DIR / f"{key}.wav"
     if cached_path.exists():
         os.utime(cached_path, None)
@@ -242,7 +273,7 @@ async def handle_tts(request: web.Request) -> web.Response:
                 if cached_path.exists():
                     data = cached_path.read_bytes()
                 else:
-                    data = await synthesize_wav(text, voice, rate, fmt, cached_path)
+                    data = await synthesize_wav(text, edge_voice, rate, fmt, cached_path)
             fut.set_result(data)
         except Exception as exc:
             fut.set_exception(exc)
@@ -301,12 +332,60 @@ async def prewarm_sample(_app: web.Application) -> None:
         log.warning("Sample pre-warm skipped: %s", exc)
 
 
+async def handle_auth_device(request: web.Request) -> web.Response:
+    try:
+        payload = await request.json()
+    except Exception:
+        payload = {}
+    code = str(payload.get("device_id") or "").strip() or os.urandom(3).hex().upper()
+    DEVICE_LINKS[code] = {"status": "pending", "created": time.time()}
+    host = request.headers.get("Host", f"127.0.0.1:{PORT}")
+    scheme = "https" if request.secure else "http"
+    return web.json_response({"code": code, "url": f"{scheme}://{host}/link?code={code}"})
+
+
+async def handle_auth_poll(request: web.Request) -> web.Response:
+    code = request.query.get("code", "").strip()
+    entry = DEVICE_LINKS.get(code)
+    if not entry:
+        return web.json_response({"status": "pending"})
+    return web.json_response(entry)
+
+
+async def handle_link_page(request: web.Request) -> web.Response:
+    code = request.query.get("code") or request.query.get("device") or ""
+    if request.method == "POST":
+        form = await request.post()
+        code = str(form.get("code") or code).strip()
+        key = str(form.get("api_key") or API_KEY).strip()
+        host = request.headers.get("Host", f"127.0.0.1:{PORT}")
+        scheme = "https" if request.secure else "http"
+        DEVICE_LINKS[code] = {
+            "status": "linked",
+            "api_key": key,
+            "server_url": f"{scheme}://{host}",
+            "voice": DEFAULT_VOICE,
+        }
+        return web.Response(text=f"<h2>Da lien ket thiet bi {code} thanh cong!</h2>", content_type="text/html")
+    html = (
+        f"<h3>Lien ket may doc sach ({code})</h3>"
+        f"<form method='post'><input type='hidden' name='code' value='{code}'/>"
+        f"API Key: <input name='api_key' value='{API_KEY}'/><br><br>"
+        f"<button type='submit'>Lien ket thiet bi nay</button></form>"
+    )
+    return web.Response(text=html, content_type="text/html")
+
+
 def create_app() -> web.Application:
     app = web.Application(client_max_size=1024 * 1024)
     app.router.add_get("/health", handle_health)
     app.router.add_get("/voices", handle_voices)
     app.router.add_get("/sample", handle_sample)
     app.router.add_post("/tts", handle_tts)
+    app.router.add_post("/auth/device", handle_auth_device)
+    app.router.add_get("/auth/poll", handle_auth_poll)
+    app.router.add_get("/link", handle_link_page)
+    app.router.add_post("/link", handle_link_page)
     app.on_startup.append(prewarm_sample)
     return app
 

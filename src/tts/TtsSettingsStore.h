@@ -31,6 +31,32 @@ class TtsSettingsStore {
   void setRatePercent(int8_t pct);
   std::string getRateString() const;
 
+  uint16_t getSpeedX100() const { return speedX100; }
+  void setSpeedX100(uint16_t val);
+  std::string getSpeedString() const;
+
+  uint8_t getEmotionLevel() const { return emotionLevel; }
+  void setEmotionLevel(uint8_t level);
+  void cycleEmotionLevel();
+  const char* getEmotionLabel() const;
+
+  uint16_t getSceneToneX100() const { return sceneToneX100; }
+  void setSceneToneX100(uint16_t val);
+  std::string getSceneToneString() const;
+
+  uint16_t getVoiceVarianceX100() const { return voiceVarianceX100; }
+  void setVoiceVarianceX100(uint16_t val);
+  std::string getVoiceVarianceString() const;
+
+  bool getAnnounceChapterEnd() const { return announceChapterEnd; }
+  void setAnnounceChapterEnd(bool enabled) { announceChapterEnd = enabled; }
+
+  bool getAutoPrefetchChapter() const { return autoPrefetchChapter; }
+  void setAutoPrefetchChapter(bool enabled) { autoPrefetchChapter = enabled; }
+
+  bool getAiKeyForTts() const { return aiKeyForTts; }
+  void setAiKeyForTts(bool enabled) { aiKeyForTts = enabled; }
+
   uint8_t getVolume() const { return volume; }
   void setVolume(uint8_t vol);
 
@@ -58,11 +84,18 @@ class TtsSettingsStore {
   std::string apiKey;
   std::string voice = "vi-VN-HoaiMyNeural";
   int8_t ratePercent = 0;
+  uint16_t speedX100 = 100;
+  uint8_t emotionLevel = 0;
+  uint16_t sceneToneX100 = 100;
+  uint16_t voiceVarianceX100 = 70;
   uint8_t volume = 70;
   uint8_t outputMode = OUTPUT_SPEAKER;
   std::string btDeviceMac;
   std::string btDeviceName;
   bool autoPageTurn = true;
+  bool announceChapterEnd = true;
+  bool autoPrefetchChapter = true;
+  bool aiKeyForTts = true;
   uint8_t keepRollingChapters = 2;
   uint16_t maxStorageMb = 100;
   bool loaded = false;

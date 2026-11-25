@@ -44,6 +44,8 @@
 #include <Utf8.h>
 #include <esp_heap_caps.h>
 #if FREEINK_CAP_AUDIO
+#include "activities/SliderPickerActivity.h"
+#include "activities/settings/TtsVoicePickerActivity.h"
 #include "tts/TtsEngine.h"
 #include "tts/TtsSettingsStore.h"
 #endif
@@ -1154,6 +1156,23 @@ void EpubReaderActivity::loop() {
           requestUpdate();
           return;
         }
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS && FREEINK_CAP_AUDIO
+        TTS_SETTINGS.ensureLoaded();
+        if (TTS_SETTINGS.getAiKeyForTts()) {
+          if (ttsActive_) {
+            stopTtsReading();
+          } else {
+            startTtsReading();
+          }
+          {
+            RenderLock lock(*this);
+            GUI.drawPopup(renderer, ttsActive_ ? "TTS: Đang đọc..." : "TTS: Đã dừng");
+          }
+          const unsigned long hideAt = millis() + 1200UL;
+          volumePopupHideAtMs_ = hideAt == 0 ? 1 : hideAt;
+          return;
+        }
+#endif
         openReaderBars();
         return;
       }
@@ -8520,6 +8539,13 @@ void EpubReaderActivity::serviceLiveBars() {
       // close (lookAheadMayRun, renderContents): the next change would throw their work away.
       if (!RenderLock::peek()) serviceBackgroundWork();
       return;
+    case ReaderBarsController::Event::RedrawWithPage: {
+      RenderLock lock(*this);
+      liveBarsPageOwed_ = true;
+      liveBarsStale_ = true;
+    }
+      requestUpdate();
+      return;
     case ReaderBarsController::Event::Redraw:
     case ReaderBarsController::Event::LayoutChanged: {
       // A layout this chapter already has on the card goes in at once: its page loads in a moment and comes with the
@@ -8739,6 +8765,45 @@ void EpubReaderActivity::onReaderBarsClosed(const ActivityResult& result) {
       } else {
         startTtsReading();
       }
+#endif
+      requestUpdate();
+      return;
+    case ReaderBarsResult::Action::TtsVoice:
+#if FREEINK_CAP_AUDIO
+      startActivityForResult(std::make_unique<TtsVoicePickerActivity>(renderer, mappedInput),
+                             [this](const ActivityResult&) { requestUpdate(); });
+#endif
+      return;
+    case ReaderBarsResult::Action::TtsSpeed: {
+#if FREEINK_CAP_AUDIO
+      TTS_SETTINGS.ensureLoaded();
+      SliderPickerActivity::Config cfg;
+      cfg.titleId = StrId::STR_TTS_SPEED;
+      cfg.hintId = StrId::STR_NONE_OPT;
+      cfg.minValue = 50;
+      cfg.maxValue = 200;
+      cfg.initialValue = TTS_SETTINGS.getSpeedX100();
+      cfg.formatValue = [](int v) {
+        char b[16];
+        snprintf(b, sizeof(b), "%d.%02dx", v / 100, v % 100);
+        return std::string(b);
+      };
+      startActivityForResult(std::make_unique<SliderPickerActivity>(renderer, mappedInput, std::move(cfg)),
+                             [this](const ActivityResult& r) {
+                               if (!r.isCancelled) {
+                                 if (const auto* res = std::get_if<PercentResult>(&r.data)) {
+                                   TTS_SETTINGS.setSpeedX100(static_cast<uint16_t>(res->percent));
+                                   TTS_SETTINGS.saveToFile();
+                                 }
+                               }
+                               requestUpdate();
+                             });
+#endif
+      return;
+    }
+    case ReaderBarsResult::Action::TtsPrefetch:
+#if FREEINK_CAP_AUDIO
+      prefetchTtsChapter();
 #endif
       requestUpdate();
       return;
@@ -9317,7 +9382,7 @@ void EpubReaderActivity::startTtsReading() {
   {
     RenderLock lock(*this);
     collectSectionTtsJobs(*section, currentSpineIndex, section->currentPage, 60, bookHash, jobs);
-    if (currentSpineIndex + 1 < epub->getSpineItemsCount()) {
+    if (TTS_SETTINGS.getAutoPrefetchChapter() && currentSpineIndex + 1 < epub->getSpineItemsCount()) {
       Section nextSec(epub, currentSpineIndex + 1, renderer);
       if (nextSec.loadSectionFile(makeSectionBuildParams())) {
         collectSectionTtsJobs(nextSec, currentSpineIndex + 1, 0, 60, bookHash, jobs);
@@ -9344,7 +9409,7 @@ void EpubReaderActivity::continueTtsOnCurrentPage() {
   {
     RenderLock lock(*this);
     collectSectionTtsJobs(*section, currentSpineIndex, section->currentPage, 60, bookHash, jobs);
-    if (currentSpineIndex + 1 < epub->getSpineItemsCount()) {
+    if (TTS_SETTINGS.getAutoPrefetchChapter() && currentSpineIndex + 1 < epub->getSpineItemsCount()) {
       Section nextSec(epub, currentSpineIndex + 1, renderer);
       if (nextSec.loadSectionFile(makeSectionBuildParams())) {
         collectSectionTtsJobs(nextSec, currentSpineIndex + 1, 0, 60, bookHash, jobs);
@@ -9376,7 +9441,7 @@ void EpubReaderActivity::prefetchTtsChapter() {
   {
     RenderLock lock(*this);
     collectSectionTtsJobs(*section, currentSpineIndex, section->currentPage, 60, bookHash, jobs);
-    if (currentSpineIndex + 1 < epub->getSpineItemsCount()) {
+    if (TTS_SETTINGS.getAutoPrefetchChapter() && currentSpineIndex + 1 < epub->getSpineItemsCount()) {
       Section nextSec(epub, currentSpineIndex + 1, renderer);
       if (nextSec.loadSectionFile(makeSectionBuildParams())) {
         collectSectionTtsJobs(nextSec, currentSpineIndex + 1, 0, 60, bookHash, jobs);
@@ -9432,7 +9497,11 @@ void EpubReaderActivity::serviceTts() {
     }
     if (!RenderLock::peek() && section) {
       ttsPageTurnPending_ = false;
+      const int prevSpine = currentSpineIndex;
       pageTurn(true);
+      if (currentSpineIndex != prevSpine && TTS_SETTINGS.getAnnounceChapterEnd()) {
+        TtsEngine::getInstance().playChapterEndChime();
+      }
       if (section && !section->hasActiveBuild()) {
         continueTtsOnCurrentPage();
       } else {

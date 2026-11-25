@@ -36,6 +36,7 @@ class TtsEngine {
   // the saved Bluetooth headphone if needed.
   bool ensureAudioRoute();
   bool playTestBeep(int hz = 880, int ms = 400);
+  bool playChapterEndChime();
 
   // Starts playback for jobs[0] (immediately if cached, else as soon as downloaded) and
   // prefetches any missing pages in `jobs` in one Wi-Fi burst, then turns Wi-Fi OFF.

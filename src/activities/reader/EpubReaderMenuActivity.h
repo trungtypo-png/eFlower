@@ -53,6 +53,7 @@ class EpubReaderMenuActivity final : public TabbedUiListActivity {
 #if FREEINK_CAP_AUDIO
     TTS_TOGGLE,
     TTS_PREFETCH_CHAPTER,
+    TTS_SETTINGS_SUBMENU,
 #endif
   };
 

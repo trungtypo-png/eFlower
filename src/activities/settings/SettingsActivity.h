@@ -16,13 +16,23 @@ class SettingsActivity final : public TabbedUiListActivity {
   std::vector<SettingInfo> readerSettings;
   std::vector<SettingInfo> controlsSettings;
   std::vector<SettingInfo> systemSettings;
+#if FREEINK_CAP_AUDIO
+  std::vector<SettingInfo> ttsSettings;
+#endif
   const std::vector<SettingInfo>* currentSettings = nullptr;
 
+#if FREEINK_CAP_AUDIO
+  static constexpr int categoryCount = 5;
+  static constexpr StrId categoryNames[categoryCount] = {StrId::STR_CAT_DISPLAY, StrId::STR_CAT_READER,
+                                                         StrId::STR_CAT_CONTROLS, StrId::STR_CAT_SYSTEM,
+                                                         StrId::STR_CAT_TTS};
+#else
   static constexpr int categoryCount = 4;
   // constexpr, not `static const` with an out-of-line definition: a compile-time table has no
   // reason to occupy .data and be initialized at startup when it can sit in flash.
   static constexpr StrId categoryNames[categoryCount] = {StrId::STR_CAT_DISPLAY, StrId::STR_CAT_READER,
                                                          StrId::STR_CAT_CONTROLS, StrId::STR_CAT_SYSTEM};
+#endif
 
   std::vector<SettingInfo::SubmenuData> submenuData;
   bool needsHalfRefresh = false;

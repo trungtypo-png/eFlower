@@ -89,7 +89,9 @@ std::string TtsEngine::hashStringHex(const std::string& input) {
 
 std::string TtsEngine::cachePathFor(const std::string& bookHash, const int spine, const int page) {
   TTS_SETTINGS.ensureLoaded();
-  const std::string cfgSig = TTS_SETTINGS.getVoice() + "|" + TTS_SETTINGS.getRateString();
+  const std::string cfgSig = TTS_SETTINGS.getVoice() + "|" + TTS_SETTINGS.getSpeedString() + "|e" +
+                             std::to_string(TTS_SETTINGS.getEmotionLevel()) + "|s" + TTS_SETTINGS.getSceneToneString() +
+                             "|v" + TTS_SETTINGS.getVoiceVarianceString();
   const std::string cfgHex = formatHex32(fnv1a32(cfgSig));
   char buf[160];
   snprintf(buf, sizeof(buf), "%s/%s/ch_%d/p%d_%s.wav", kTtsCacheRoot, bookHash.c_str(), spine, page, cfgHex.c_str());
@@ -198,6 +200,12 @@ bool TtsEngine::playTestBeep(const int hz, const int ms) {
         return static_cast<int>(count * sizeof(int16_t));
       },
       16000, 1);
+}
+
+bool TtsEngine::playChapterEndChime() {
+  if (!playTestBeep(660, 120)) return false;
+  vTaskDelay(pdMS_TO_TICKS(130));
+  return playTestBeep(880, 160);
 }
 
 bool TtsEngine::startAudioFile(const std::string& path) {
@@ -493,6 +501,10 @@ void TtsEngine::runPrefetchTask(std::vector<PageJob> jobs) {
   const std::string apiKey = TTS_SETTINGS.getApiKey();
   const std::string voice = TTS_SETTINGS.getVoice();
   const std::string rate = TTS_SETTINGS.getRateString();
+  const uint16_t speedX100 = TTS_SETTINGS.getSpeedX100();
+  const uint8_t emotionLevel = TTS_SETTINGS.getEmotionLevel();
+  const std::string sceneTone = TTS_SETTINGS.getSceneToneString();
+  const std::string voiceVariance = TTS_SETTINGS.getVoiceVarianceString();
 
   crosspoint::SecureHttpClient http;
   http.setTimeout(45000);
@@ -520,10 +532,18 @@ void TtsEngine::runPrefetchTask(std::vector<PageJob> jobs) {
     const std::string tmpPath = job.cachePath + ".tmp";
     Storage.remove(tmpPath.c_str());
 
+    char speedBuf[12];
+    snprintf(speedBuf, sizeof(speedBuf), "%u.%02u", static_cast<unsigned>(speedX100 / 100),
+             static_cast<unsigned>(speedX100 % 100));
+
     JsonDocument doc;
     doc["text"] = job.text;
     doc["voice"] = voice;
     doc["rate"] = rate;
+    doc["speed"] = speedBuf;
+    doc["emotion_level"] = static_cast<int>(emotionLevel);
+    doc["scene_tone"] = sceneTone;
+    doc["voice_variance"] = voiceVariance;
     doc["format"] = "adpcm";
     std::string payload;
     serializeJson(doc, payload);

@@ -16,6 +16,7 @@
 #include "components/themes/PanelMetrics.h"
 #include "fontIds.h"
 #if FREEINK_CAP_AUDIO
+#include "activities/settings/TtsSettingsActivity.h"
 #include "tts/TtsEngine.h"
 #endif
 
@@ -142,6 +143,7 @@ void EpubReaderMenuActivity::buildMenuItems(bool hasFootnotes, bool hasStarredPa
   navigationItems.push_back(SettingInfo::Action(StrId::STR_SELECT_CHAPTER, SettingAction::None));
 #if FREEINK_CAP_AUDIO
   navigationItems.push_back(SettingInfo::Action(StrId::STR_TTS_READ_ALOUD, SettingAction::None));
+  navigationItems.push_back(SettingInfo::Action(StrId::STR_TTS_SUBMENU, SettingAction::None));
 #endif
   navigationItems.push_back(SettingInfo::Action(StrId::STR_GO_TO_PERCENT, SettingAction::None));
   if (hasPrintedPages) {
@@ -504,6 +506,8 @@ EpubReaderMenuActivity::MenuAction EpubReaderMenuActivity::actionForNameId(StrId
       return MenuAction::TTS_TOGGLE;
     case StrId::STR_TTS_PREFETCH_CHAPTER:
       return MenuAction::TTS_PREFETCH_CHAPTER;
+    case StrId::STR_TTS_SUBMENU:
+      return MenuAction::TTS_SETTINGS_SUBMENU;
 #endif
     default:
       return MenuAction::NONE;
@@ -582,6 +586,16 @@ void EpubReaderMenuActivity::onActionSelected(int index) {
     openAutoTurnPicker();
     return;
   }
+
+#if FREEINK_CAP_AUDIO
+  if (item.nameId == StrId::STR_TTS_SUBMENU) {
+    startActivityForResult(
+        std::make_unique<TtsSettingsActivity>(renderer, mappedInput, /*readerQuickMode=*/true,
+                                              [this] { finishWithAction(MenuAction::TTS_PREFETCH_CHAPTER); }),
+        [this](const ActivityResult&) { requestUpdate(); });
+    return;
+  }
+#endif
 
   // All other ACTION items finish with a result
   finishWithAction(actionForNameId(item.nameId));
