@@ -33,6 +33,8 @@ class TtsEngine {
   static std::string extractPageText(const Page& page);
   static std::string hashStringHex(const std::string& input);
   static std::string cachePathFor(const std::string& bookHash, int spine, int page);
+  static std::string cachePathForChunk(const std::string& bookHash, int spine, int page, int chunk);
+  static std::vector<std::string> splitTextChunks(const std::string& text, size_t maxChars = 220);
 
   // Ensures BH1098G is in the configured mode (Speaker Mode 1 or BT TX Mode 2) and reconnects
   // the saved Bluetooth headphone if needed.
@@ -44,10 +46,10 @@ class TtsEngine {
   // prefetches any missing pages in `jobs` in one Wi-Fi burst, then turns Wi-Fi OFF.
   bool startPlayback(const std::string& bookHash, int currentSpine, std::vector<PageJob> jobs);
 
-  // Advances playback seamlessly to nextCachePath without tearing down an active prefetch
+  // Advances playback seamlessly to currentPage without tearing down an active prefetch
   // burst that already has it queued; falls back to startPlayback() otherwise.
-  bool advanceToPage(const std::string& bookHash, int currentSpine, const std::string& nextCachePath,
-                     std::vector<PageJob> fallbackJobs);
+  bool advanceToPage(const std::string& bookHash, int currentSpine, int currentPage,
+                     const std::string& currentPageText, std::vector<PageJob> fallbackJobs);
 
   // Downloads missing pages in `jobs` to SD cache without starting playback.
   bool prefetchOffline(const std::string& bookHash, int currentSpine, std::vector<PageJob> jobs);
@@ -70,6 +72,7 @@ class TtsEngine {
   std::string statusText() const;
   std::string prefetchDoneText() const;
   bool isCacheValid(const std::string& path) const;
+  bool isPageCached(const std::string& bookHash, int spine, int page, const std::string& pageText) const;
 
   size_t clearCache();
   uint64_t cacheUsageBytes() const;
@@ -105,6 +108,11 @@ class TtsEngine {
   bool wasPlaying_ = false;
 
   std::string activeFirstPath_;
+  std::vector<std::string> activePageChunks_;
+  size_t activeChunkIdx_ = 0;
+  std::string activeBookHash_;
+  int activeSpine_ = 0;
+  std::vector<PageJob> expandJobsToChunks(const std::string& bookHash, const std::vector<PageJob>& pageJobs) const;
   std::vector<std::string> inFlightPaths_;
   std::string statusText_;
   std::string prefetchDoneText_;

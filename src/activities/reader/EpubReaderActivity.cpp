@@ -9468,30 +9468,33 @@ void EpubReaderActivity::continueTtsOnCurrentPage() {
   TTS_SETTINGS.ensureLoaded();
 
   // Skip up to 3 blank/image-only pages so TTS doesn't stall between text pages.
+  std::string curText;
   for (int skip = 0; skip < 3; ++skip) {
-    bool hasText = false;
     {
       RenderLock lock(*this);
       std::unique_ptr<Page> curPage = section->loadPageFromSectionFile();
-      hasText = curPage && !TtsEngine::extractPageText(*curPage).empty();
+      curText = curPage ? TtsEngine::extractPageText(*curPage) : std::string();
     }
-    if (hasText) break;
+    if (!curText.empty()) break;
     pageTurn(true);
     if (!section || section->hasActiveBuild()) {
       ttsPendingResume_ = true;
       return;
     }
   }
+  if (curText.empty()) {
+    ttsActive_ = false;
+    return;
+  }
 
   const std::string bookHash = TtsEngine::hashStringHex(epub->getPath());
-  const std::string nextPath = TtsEngine::cachePathFor(bookHash, currentSpineIndex, section->currentPage);
   auto& tts = TtsEngine::getInstance();
 
   // Fast path: page is already cached and prefetch is still running -> zero SD scan or heap churn.
-  if (tts.isCacheValid(nextPath) && tts.isPrefetching()) {
+  if (tts.isPageCached(bookHash, currentSpineIndex, section->currentPage, curText) && tts.isPrefetching()) {
     ttsPendingResume_ = false;
     ttsPageTurnPending_ = false;
-    ttsActive_ = tts.advanceToPage(bookHash, currentSpineIndex, nextPath, {});
+    ttsActive_ = tts.advanceToPage(bookHash, currentSpineIndex, section->currentPage, curText, {});
     return;
   }
 
@@ -9512,7 +9515,7 @@ void EpubReaderActivity::continueTtsOnCurrentPage() {
   }
   ttsPendingResume_ = false;
   ttsPageTurnPending_ = false;
-  ttsActive_ = tts.advanceToPage(bookHash, currentSpineIndex, jobs[0].cachePath, std::move(jobs));
+  ttsActive_ = tts.advanceToPage(bookHash, currentSpineIndex, section->currentPage, curText, std::move(jobs));
 }
 
 void EpubReaderActivity::stopTtsReading() {
