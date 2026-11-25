@@ -2245,6 +2245,8 @@ void cmdTts(std::string_view arg) {
     out += TTS_SETTINGS.getServerUrl();
     out += " voice=";
     out += TTS_SETTINGS.getVoice();
+    out += " tier=";
+    out += TTS_SETTINGS.getAccountTierLabel();
     out += " status=";
     out += tts.statusText();
     reply(out);

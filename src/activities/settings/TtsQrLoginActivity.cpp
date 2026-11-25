@@ -150,6 +150,14 @@ void TtsQrLoginActivity::runWorker() {
           if (resp["server_url"].is<const char*>()) TTS_SETTINGS.setServerUrl(resp["server_url"].as<const char*>());
           if (resp["api_key"].is<const char*>()) TTS_SETTINGS.setApiKey(resp["api_key"].as<const char*>());
           if (resp["voice"].is<const char*>()) TTS_SETTINGS.setVoice(resp["voice"].as<const char*>());
+          if (resp["tier"].is<const char*>()) TTS_SETTINGS.setAccountTierFromString(resp["tier"].as<const char*>());
+          if (resp["open_used"].is<int>() || resp["open_limit"].is<int>()) {
+            const uint8_t u =
+                resp["open_used"].is<int>() ? static_cast<uint8_t>(std::max(0, resp["open_used"].as<int>())) : 0;
+            const uint8_t l =
+                resp["open_limit"].is<int>() ? static_cast<uint8_t>(std::max(1, resp["open_limit"].as<int>())) : 3;
+            TTS_SETTINGS.setOpenQuota(u, l);
+          }
           TTS_SETTINGS.saveToFile();
           {
             std::lock_guard<std::mutex> lock(mutex_);

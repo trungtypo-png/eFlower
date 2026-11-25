@@ -56,8 +56,14 @@ void TtsSettingsActivity::rebuildRows() {
     return;
   }
 
-  setRow("Login (QR / Mã thiết bị)",
-         TTS_SETTINGS.getApiKey().empty() ? "Quét QR bằng điện thoại để liên kết" : "Đã có API Key (bấm để đổi)");
+  if (TTS_SETTINGS.isOpenTier()) {
+    setRow("Login (QR / Mã thiết bị)", "Gói: OPEN (Không giới hạn · bấm đổi)");
+  } else {
+    snprintf(buf, sizeof(buf), "Gói: FREE (Open %u/%u ch/ngày · Quét QR)",
+             static_cast<unsigned>(TTS_SETTINGS.getOpenQuotaUsed()),
+             static_cast<unsigned>(TTS_SETTINGS.getOpenQuotaLimit()));
+    setRow("Login (QR / Mã thiết bị)", buf);
+  }
   setRow("Giọng đọc (QReader)", TTS_SETTINGS.getVoice());
   setRow("Cảm xúc đọc", TTS_SETTINGS.getEmotionLabel());
   setRow("Tốc độ đọc", TTS_SETTINGS.getSpeedString() + " (mặc định 1.00x)");

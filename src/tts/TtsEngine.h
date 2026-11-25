@@ -21,6 +21,7 @@ class TtsEngine {
     int page = 0;
     std::string text;
     std::string cachePath;
+    std::string bookId;
   };
 
   TtsEngine(const TtsEngine&) = delete;
@@ -32,6 +33,7 @@ class TtsEngine {
 
   static std::string extractPageText(const Page& page);
   static std::string hashStringHex(const std::string& input);
+  static std::string deviceId();
   static std::string cachePathFor(const std::string& bookHash, int spine, int page);
   static std::string cachePathForChunk(const std::string& bookHash, int spine, int page, int chunk);
   static std::vector<std::string> splitTextChunks(const std::string& text, size_t maxChars = 220);

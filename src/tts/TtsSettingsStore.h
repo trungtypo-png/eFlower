@@ -6,6 +6,7 @@
 class TtsSettingsStore {
  public:
   enum OutputMode : uint8_t { OUTPUT_SPEAKER = 0, OUTPUT_BLUETOOTH = 1 };
+  enum AccountTier : uint8_t { TIER_FREE = 0, TIER_OPEN = 1 };
 
   static constexpr char FILE_PATH[] = "/.crosspoint/tts_settings.json";
 
@@ -77,6 +78,16 @@ class TtsSettingsStore {
   uint16_t getMaxStorageMb() const { return maxStorageMb; }
   void setMaxStorageMb(uint16_t mb);
 
+  uint8_t getAccountTier() const { return accountTier; }
+  bool isOpenTier() const { return accountTier == TIER_OPEN; }
+  void setAccountTier(uint8_t tier);
+  void setAccountTierFromString(const char* s);
+  const char* getAccountTierLabel() const { return accountTier == TIER_OPEN ? "OPEN" : "FREE"; }
+
+  uint8_t getOpenQuotaUsed() const { return openQuotaUsed; }
+  uint8_t getOpenQuotaLimit() const { return openQuotaLimit; }
+  void setOpenQuota(uint8_t used, uint8_t limit);
+
  private:
   TtsSettingsStore() = default;
 
@@ -98,6 +109,9 @@ class TtsSettingsStore {
   bool aiKeyForTts = true;
   uint8_t keepRollingChapters = 2;
   uint16_t maxStorageMb = 100;
+  uint8_t accountTier = TIER_FREE;
+  uint8_t openQuotaUsed = 0;
+  uint8_t openQuotaLimit = 3;
   bool loaded = false;
 };
 

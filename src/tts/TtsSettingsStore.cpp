@@ -98,6 +98,27 @@ void TtsSettingsStore::setKeepRollingChapters(const uint8_t count) {
 
 void TtsSettingsStore::setMaxStorageMb(const uint16_t mb) { maxStorageMb = std::clamp<uint16_t>(mb, 20, 2048); }
 
+void TtsSettingsStore::setAccountTier(const uint8_t tier) {
+  accountTier = (tier == TIER_OPEN) ? TIER_OPEN : TIER_FREE;
+}
+
+void TtsSettingsStore::setAccountTierFromString(const char* s) {
+  if (!s) {
+    accountTier = TIER_FREE;
+    return;
+  }
+  if (strcmp(s, "open") == 0 || strcmp(s, "OPEN") == 0 || strcmp(s, "pro") == 0 || strcmp(s, "PRO") == 0) {
+    accountTier = TIER_OPEN;
+  } else {
+    accountTier = TIER_FREE;
+  }
+}
+
+void TtsSettingsStore::setOpenQuota(const uint8_t used, const uint8_t limit) {
+  openQuotaLimit = limit > 0 ? limit : 3;
+  openQuotaUsed = std::min<uint8_t>(used, openQuotaLimit);
+}
+
 void TtsSettingsStore::ensureLoaded() {
   if (loaded) return;
   loaded = true;
@@ -135,6 +156,15 @@ bool TtsSettingsStore::loadFromFile() {
     setKeepRollingChapters(static_cast<uint8_t>(doc["keepRollingChapters"].as<int>()));
   }
   if (doc["maxStorageMb"].is<int>()) setMaxStorageMb(static_cast<uint16_t>(doc["maxStorageMb"].as<int>()));
+  if (doc["accountTier"].is<const char*>()) setAccountTierFromString(doc["accountTier"].as<const char*>());
+  if (doc["openQuotaUsed"].is<int>() || doc["openQuotaLimit"].is<int>()) {
+    const uint8_t u = doc["openQuotaUsed"].is<int>() ? static_cast<uint8_t>(std::max(0, doc["openQuotaUsed"].as<int>()))
+                                                     : openQuotaUsed;
+    const uint8_t l = doc["openQuotaLimit"].is<int>()
+                          ? static_cast<uint8_t>(std::max(1, doc["openQuotaLimit"].as<int>()))
+                          : openQuotaLimit;
+    setOpenQuota(u, l);
+  }
   return true;
 }
 
@@ -159,5 +189,8 @@ bool TtsSettingsStore::saveToFile() const {
   doc["aiKeyForTts"] = aiKeyForTts;
   doc["keepRollingChapters"] = static_cast<int>(keepRollingChapters);
   doc["maxStorageMb"] = static_cast<int>(maxStorageMb);
+  doc["accountTier"] = (accountTier == TIER_OPEN) ? "open" : "free";
+  doc["openQuotaUsed"] = static_cast<int>(openQuotaUsed);
+  doc["openQuotaLimit"] = static_cast<int>(openQuotaLimit);
   return JsonFile::save("TTS", FILE_PATH, doc);
 }

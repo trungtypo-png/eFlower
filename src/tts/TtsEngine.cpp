@@ -114,6 +114,14 @@ std::string TtsEngine::hashStringHex(const std::string& input) {
   return std::string(buf);
 }
 
+std::string TtsEngine::deviceId() {
+  uint8_t mac[6] = {};
+  WiFi.macAddress(mac);
+  char buf[16];
+  snprintf(buf, sizeof(buf), "MT-%02X%02X%02X", mac[3], mac[4], mac[5]);
+  return std::string(buf);
+}
+
 std::string TtsEngine::cachePathFor(const std::string& bookHash, const int spine, const int page) {
   return cachePathForChunk(bookHash, spine, page, 0);
 }
@@ -335,7 +343,8 @@ std::vector<TtsEngine::PageJob> TtsEngine::expandJobsToChunks(const std::string&
     const auto chunks = splitTextChunks(pj.text, 220);
     for (size_t c = 0; c < chunks.size(); ++c) {
       expanded.push_back(
-          PageJob{pj.spine, pj.page, chunks[c], cachePathForChunk(bookHash, pj.spine, pj.page, static_cast<int>(c))});
+          PageJob{pj.spine, pj.page, chunks[c], cachePathForChunk(bookHash, pj.spine, pj.page, static_cast<int>(c)),
+                  bookHash});
     }
   }
   return expanded;
@@ -722,6 +731,7 @@ void TtsEngine::runPrefetchTask(std::vector<PageJob> jobs) {
   http.setTimeout(60000);
   http.setAllowInsecureFallback(true);
   http.addHeader("Content-Type", "application/json");
+  http.addHeader("X-Device-Id", deviceId());
   if (!apiKey.empty()) {
     http.addHeader("Authorization", "Bearer " + apiKey);
   }
@@ -781,6 +791,8 @@ void TtsEngine::runPrefetchTask(std::vector<PageJob> jobs) {
     doc["scene_tone"] = sceneTone;
     doc["voice_variance"] = voiceVariance;
     doc["format"] = "adpcm";
+    if (!job.bookId.empty()) doc["book_id"] = job.bookId;
+    doc["chapter_id"] = job.spine;
     std::string payload;
     serializeJson(doc, payload);
 
@@ -815,7 +827,7 @@ void TtsEngine::runPrefetchTask(std::vector<PageJob> jobs) {
       if (status == 200 && headerOk && totalBytes > 44) break;
       Storage.remove(tmpPath.c_str());
       http.close();
-      if (attempt < 2 && (status < 0 || status >= 500 || !headerOk) && !stopRequested_) {
+      if (attempt < 2 && (status < 0 || status >= 500 || (status == 200 && !headerOk)) && !stopRequested_) {
         LOG_INF("TTS", "Retrying HTTP %d (%d/3) for %s", status, attempt + 1, job.cachePath.c_str());
         vTaskDelay(pdMS_TO_TICKS(attempt == 0 ? 600 : 1200));
         continue;
@@ -843,6 +855,23 @@ void TtsEngine::runPrefetchTask(std::vector<PageJob> jobs) {
     } else {
       Storage.remove(tmpPath.c_str());
       LOG_ERR("TTS", "HTTP %d bytes=%u for %s", status, static_cast<unsigned>(totalBytes), job.cachePath.c_str());
+      if (status == 403) {
+        TTS_SETTINGS.setAccountTier(TtsSettingsStore::TIER_FREE);
+        TTS_SETTINGS.setOpenQuota(TTS_SETTINGS.getOpenQuotaLimit(), TTS_SETTINGS.getOpenQuotaLimit());
+        TTS_SETTINGS.saveToFile();
+        waitingForFirstPage_ = false;
+        active_ = false;
+        setStatus(Phase::Error, "TTS: Hết 3 chương Open hôm nay");
+        removeInFlight(job.cachePath);
+        break;
+      }
+      if (status == 401) {
+        waitingForFirstPage_ = false;
+        active_ = false;
+        setStatus(Phase::Error, "TTS: API Key không hợp lệ");
+        removeInFlight(job.cachePath);
+        break;
+      }
       if (waitingForFirstPage_ && isTargetFirst(job.cachePath)) {
         char msg[48];
         if (status == -4) {
