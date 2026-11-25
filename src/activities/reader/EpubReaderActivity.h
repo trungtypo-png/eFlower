@@ -1452,7 +1452,11 @@ class EpubReaderActivity final : public Activity {
   // Auto page turn is reading with no hands on the device: no input arrives, so without this the
   // sleep timeout fires mid-book (issue #293). keepAwake(), not preventAutoSleep(): the pages turn
   // every 5-60 s and the loop should still light-sleep between them.
+#if FREEINK_CAP_AUDIO
+  bool keepAwake() override { return automaticPageTurnActive || ttsActive_; }
+#else
   bool keepAwake() override { return automaticPageTurnActive; }
+#endif
   // Hold full speed while a section build is in flight. A build only ever runs during reader
   // idle, so main.cpp's inactivity governor has passed IDLE_DOWNCLOCK_MS and drops the CPU
   // to 10 MHz between slices — the per-slice HalPowerManager::Lock then raises it right back,
@@ -1484,4 +1488,14 @@ class EpubReaderActivity final : public Activity {
   // Used by SleepActivity to prepare the background for the overlay sleep mode.
   // Returns false if the page cannot be loaded (missing cache / file error).
   static bool drawCurrentPageToBuffer(const std::string& filePath, GfxRenderer& renderer);
+
+#if FREEINK_CAP_AUDIO
+ private:
+  bool ttsActive_ = false;
+  bool ttsPendingResume_ = false;
+  void startTtsReading();
+  void stopTtsReading();
+  void prefetchTtsChapter();
+  void serviceTts();
+#endif
 };

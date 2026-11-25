@@ -545,6 +545,55 @@ int SecureHttpClient::get(const std::string& url, const BodySink& sink, const Pr
   return ERR_TOO_MANY_REDIRECTS;
 }
 
+int SecureHttpClient::post(const std::string& url, const std::string& body, const BodySink& sink,
+                           const ProgressFn& progress) {
+  std::string current = url;
+  std::string activeMethod = "POST";
+  std::string activeBody = body;
+  Url scope;
+  bool credentials = true;
+  for (int hop = 0; hop <= _maxRedirects; ++hop) {
+    Url u;
+    if (!parseUrl(current, u)) return ERR_BAD_URL;
+    credentials = credentials && credentialsFollow(scope, u, hop);
+    ResponseMeta meta;
+    const bool hasBody = !activeBody.empty();
+    const int trc =
+        transact(activeMethod.c_str(), u, hasBody ? reinterpret_cast<const uint8_t*>(activeBody.data()) : nullptr,
+                 activeBody.size(), credentials, meta);
+    if (trc < 0) return trc;
+    noteResponse(meta, current);
+    const bool bodiless = hasNoBody(activeMethod.c_str(), meta.status);
+
+    if (isRedirect(meta.status) && !meta.location.empty()) {
+      if ((!bodiless && readBody(nullptr, nullptr, meta.contentLength, meta.chunked, meta.keepAlive) < 0) ||
+          !meta.keepAlive) {
+        close();
+      }
+      current = resolveRedirect(u, meta.location);
+      Url next;
+      if (u.https() && !_allowRedirectDowngrade && parseUrl(current, next) && !next.https()) return meta.status;
+      if (_redirectFilter && !_redirectFilter(current)) return meta.status;
+      if (meta.status == 303 || meta.status == 301 || meta.status == 302) {
+        activeMethod = "GET";
+        activeBody.clear();
+      }
+      if (hop == _maxRedirects) return ERR_TOO_MANY_REDIRECTS;
+      continue;
+    }
+
+    if (bodiless) return endBodiless(meta);
+    const int rc = readBody(sink, progress, meta.contentLength, meta.chunked, meta.keepAlive);
+    if (rc < 0) {
+      close();
+      return rc;
+    }
+    if (!meta.keepAlive || (meta.contentLength < 0 && !meta.chunked)) close();
+    return meta.status;
+  }
+  return ERR_TOO_MANY_REDIRECTS;
+}
+
 int SecureHttpClient::request(const char* method, const std::string& url, const std::string& body) {
   _body.clear();
   _bodyTruncated = false;

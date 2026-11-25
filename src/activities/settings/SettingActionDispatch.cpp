@@ -31,6 +31,7 @@
 #include "SystemInformationActivity.h"
 #include "activities/home/FileBrowserActivity.h"
 #include "activities/network/WifiSelectionActivity.h"
+#include "activities/settings/TtsSettingsActivity.h"
 #include "activities/weather/WeatherSettingsActivity.h"
 
 std::unique_ptr<Activity> createActivityForAction(SettingAction action, GfxRenderer& renderer,
@@ -75,6 +76,10 @@ std::unique_ptr<Activity> createActivityForAction(SettingAction action, GfxRende
       return std::make_unique<KeyboardLayoutsActivity>(renderer, mappedInput);
     case SettingAction::Weather:
       return std::make_unique<WeatherSettingsActivity>(renderer, mappedInput);
+#if FREEINK_CAP_AUDIO
+    case SettingAction::TtsSettings:
+      return std::make_unique<TtsSettingsActivity>(renderer, mappedInput);
+#endif
     case SettingAction::SystemInfo:
       return std::make_unique<SystemInformationActivity>(renderer, mappedInput);
     case SettingAction::BootDiagnostics:

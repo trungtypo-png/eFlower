@@ -83,6 +83,7 @@ enum class SettingAction {
   DetectTimezone,
   SyncTime,
   Weather,
+  TtsSettings,
   ReadingStats,
   DictionarySelect,
   SleepTimeoutPicker,

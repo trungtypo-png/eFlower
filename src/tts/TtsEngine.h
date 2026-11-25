@@ -1,0 +1,92 @@
+#pragma once
+
+#include <AudioManager.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/task.h>
+
+#include <atomic>
+#include <cstdint>
+#include <mutex>
+#include <string>
+#include <vector>
+
+class Page;
+
+class TtsEngine {
+ public:
+  struct PageJob {
+    int spine = 0;
+    int page = 0;
+    std::string text;
+    std::string cachePath;
+  };
+
+  TtsEngine(const TtsEngine&) = delete;
+  TtsEngine& operator=(const TtsEngine&) = delete;
+
+  static TtsEngine& getInstance();
+
+  freeink::AudioManager& audio() { return audio_; }
+
+  static std::string extractPageText(const Page& page);
+  static std::string hashStringHex(const std::string& input);
+  static std::string cachePathFor(const std::string& bookHash, int spine, int page);
+
+  // Ensures BH1098G is in the configured mode (Speaker Mode 1 or BT TX Mode 2) and reconnects
+  // the saved Bluetooth headphone if needed.
+  bool ensureAudioRoute();
+  bool playTestBeep(int hz = 880, int ms = 400);
+
+  // Starts playback for jobs[0] (immediately if cached, else as soon as downloaded) and
+  // prefetches any missing pages in `jobs` in one Wi-Fi burst, then turns Wi-Fi OFF.
+  bool startPlayback(const std::string& bookHash, int currentSpine, std::vector<PageJob> jobs);
+
+  // Downloads missing pages in `jobs` to SD cache without starting playback.
+  bool prefetchOffline(const std::string& bookHash, int currentSpine, std::vector<PageJob> jobs);
+
+  // Downloads & speaks a short test sentence using current settings.
+  bool speakTestText(const std::string& text);
+
+  void tick();
+  bool takePageFinished();
+
+  void stop();
+  void setVolume(uint8_t vol);
+
+  bool isActive() const { return active_.load(); }
+  bool isPlaying() const { return audio_.isPlaying(); }
+  bool isPrefetching() const { return prefetching_.load(); }
+  std::string statusText() const;
+
+  size_t clearCache();
+  uint64_t cacheUsageBytes() const;
+
+ private:
+  TtsEngine() = default;
+
+  bool startAudioFile(const std::string& path);
+  bool launchPrefetch(std::vector<PageJob> jobs, std::string firstPlayPath);
+  void stopPrefetchTask();
+  static void prefetchTaskEntry(void* arg);
+  void runPrefetchTask(std::vector<PageJob> jobs);
+
+  static void pruneRollingChapters(const std::string& bookHash, int currentSpine);
+  static void enforceMaxStorage(const std::string& activeBookHash, int activeSpine);
+  static bool removeDirRecursive(const std::string& path);
+  static uint64_t dirSizeBytes(const std::string& path);
+
+  freeink::AudioManager audio_;
+  mutable std::mutex mutex_;
+  TaskHandle_t prefetchTask_ = nullptr;
+
+  std::atomic<bool> active_{false};
+  std::atomic<bool> prefetching_{false};
+  std::atomic<bool> stopRequested_{false};
+  std::atomic<bool> pageFinished_{false};
+  std::atomic<bool> waitingForFirstPage_{false};
+  std::atomic<bool> firstPageReady_{false};
+  bool wasPlaying_ = false;
+
+  std::string activeFirstPath_;
+  std::string statusText_;
+};

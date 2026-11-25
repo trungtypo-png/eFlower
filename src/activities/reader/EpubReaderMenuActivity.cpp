@@ -419,6 +419,10 @@ void EpubReaderMenuActivity::buildMenuItems(bool hasFootnotes, bool hasStarredPa
   toolsItems.push_back(SettingInfo::Action(StrId::STR_READING_STATS_FOR_THIS_BOOK, SettingAction::None));
   toolsItems.push_back(SettingInfo::Action(StrId::STR_MARK_AS_READ, SettingAction::None));
   toolsItems.push_back(SettingInfo::Action(StrId::STR_DELETE_CACHE, SettingAction::None));
+#if FREEINK_CAP_AUDIO
+  toolsItems.push_back(SettingInfo::Action(StrId::STR_TTS_READ_ALOUD, SettingAction::None));
+  toolsItems.push_back(SettingInfo::Action(StrId::STR_TTS_PREFETCH_CHAPTER, SettingAction::None));
+#endif
   toolsItems.push_back(SettingInfo::Action(StrId::STR_SCREENSHOT_BUTTON, SettingAction::None));
   toolsItems.push_back(SettingInfo::Action(StrId::STR_DISPLAY_QR, SettingAction::None));
   toolsItems.push_back(SettingInfo::Action(StrId::STR_GO_HOME_BUTTON, SettingAction::None));
@@ -489,6 +493,12 @@ EpubReaderMenuActivity::MenuAction EpubReaderMenuActivity::actionForNameId(StrId
       return MenuAction::READING_STATS_FOR_BOOK;
     case StrId::STR_BOOK_INFO:
       return MenuAction::BOOK_INFO;
+#if FREEINK_CAP_AUDIO
+    case StrId::STR_TTS_READ_ALOUD:
+      return MenuAction::TTS_TOGGLE;
+    case StrId::STR_TTS_PREFETCH_CHAPTER:
+      return MenuAction::TTS_PREFETCH_CHAPTER;
+#endif
     default:
       return MenuAction::NONE;
   }

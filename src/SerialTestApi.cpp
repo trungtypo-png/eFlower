@@ -53,6 +53,13 @@
 
 #include "ButtonEventManager.h"
 #include "CjkUiFonts.h"
+#if FREEINK_CAP_AUDIO
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+#include <MetalioAudio.h>
+#endif
+#include "tts/TtsEngine.h"
+#include "tts/TtsSettingsStore.h"
+#endif
 #include "CrossPointSettings.h"
 #include "CrossPointState.h"
 #include "SdCardFontGlobals.h"
@@ -2015,10 +2022,7 @@ void cmdReboot(std::string_view /*arg*/) {
 }
 
 #if FREEINK_CAP_AUDIO
-freeink::AudioManager& testAudio() {
-  static freeink::AudioManager audio;
-  return audio;
-}
+freeink::AudioManager& testAudio() { return TtsEngine::getInstance().audio(); }
 
 uint8_t& testAudioVol() {
   static uint8_t volume = 60;
@@ -2156,6 +2160,136 @@ void cmdAudio(std::string_view arg) {
   }
   reply("AUDIO_ERR:expected STATUS|BEEP|WAV:/<path>|VOL:<0-100>|STOP");
 }
+
+void cmdBt(std::string_view arg) {
+#if !FREEINK_DEVICE_METALIO_EINK4_PLUS
+  (void)arg;
+  reply("BT_ERR:unsupported board");
+#else
+  auto& audio = testAudio();
+  if (arg == "STATUS") {
+    const auto mode = freeink::metalio::currentBtMode();
+    const char* modeStr = mode == freeink::metalio::BtMode::BtTxMode2      ? "BT_TX"
+                          : mode == freeink::metalio::BtMode::SpeakerMode1 ? "SPEAKER"
+                                                                           : "UNKNOWN";
+    std::string out = "BT_STATUS:mode=";
+    out += modeStr;
+    out += " connected=";
+    out += freeink::metalio::isBtConnected() ? "1" : "0";
+    out += " mac=";
+    out += freeink::metalio::connectedBtMac();
+    reply(out);
+    return;
+  }
+  if (arg == "MODE:1") {
+    audio.stop();
+    const bool ok = freeink::metalio::setAudioMode(freeink::metalio::BtMode::SpeakerMode1);
+    reply(ok ? "BT_OK:MODE:1" : "BT_ERR:MODE:1");
+    return;
+  }
+  if (arg == "MODE:2") {
+    audio.stop();
+    const bool ok = freeink::metalio::setAudioMode(freeink::metalio::BtMode::BtTxMode2);
+    reply(ok ? "BT_OK:MODE:2" : "BT_ERR:MODE:2");
+    return;
+  }
+  if (arg == "SCAN") {
+    audio.stop();
+    std::vector<freeink::metalio::BtDevice> found;
+    if (!freeink::metalio::scanBtDevices(found, 5000)) {
+      reply("BT_ERR:SCAN");
+      return;
+    }
+    std::string out = "BT_SCAN:" + std::to_string(found.size());
+    for (const auto& d : found) {
+      out += ' ';
+      out += d.address;
+      out += '=';
+      out += d.name;
+    }
+    reply(out);
+    return;
+  }
+  if (arg.rfind("CONNECT:", 0) == 0) {
+    const std::string mac(arg.substr(8));
+    if (mac.size() != 12) {
+      reply("BT_ERR:expected 12 hex MAC");
+      return;
+    }
+    audio.stop();
+    const bool ok = freeink::metalio::connectBtDevice(mac.c_str(), 8000);
+    if (ok) {
+      TTS_SETTINGS.ensureLoaded();
+      TTS_SETTINGS.setBtDevice(mac, mac);
+      TTS_SETTINGS.setOutputMode(TtsSettingsStore::OUTPUT_BLUETOOTH);
+      TTS_SETTINGS.saveToFile();
+    }
+    reply(ok ? "BT_OK:CONNECTED" : "BT_ERR:CONNECT_FAILED");
+    return;
+  }
+  reply("BT_ERR:expected STATUS|MODE:1|MODE:2|SCAN|CONNECT:<12hex>");
+#endif
+}
+
+void cmdTts(std::string_view arg) {
+  auto& tts = TtsEngine::getInstance();
+  TTS_SETTINGS.ensureLoaded();
+  if (arg == "STATUS") {
+    std::string out = "TTS_STATUS:active=";
+    out += tts.isActive() ? "1" : "0";
+    out += " playing=";
+    out += tts.isPlaying() ? "1" : "0";
+    out += " prefetch=";
+    out += tts.isPrefetching() ? "1" : "0";
+    out += " url=";
+    out += TTS_SETTINGS.getServerUrl();
+    out += " voice=";
+    out += TTS_SETTINGS.getVoice();
+    out += " status=";
+    out += tts.statusText();
+    reply(out);
+    return;
+  }
+  if (arg == "STOP") {
+    tts.stop();
+    reply("TTS_OK:STOP");
+    return;
+  }
+  if (arg == "CLEAR") {
+    const size_t n = tts.clearCache();
+    reply("TTS_OK:CLEARED:", std::to_string(n));
+    return;
+  }
+  if (arg.rfind("CONFIG:", 0) == 0) {
+    const std::string rest(arg.substr(7));
+    const size_t p1 = rest.find('|');
+    const size_t p2 = p1 == std::string::npos ? std::string::npos : rest.find('|', p1 + 1);
+    const std::string url = rest.substr(0, p1);
+    if (!url.empty()) TTS_SETTINGS.setServerUrl(url);
+    if (p1 != std::string::npos) {
+      const std::string key = rest.substr(p1 + 1, p2 == std::string::npos ? std::string::npos : p2 - p1 - 1);
+      TTS_SETTINGS.setApiKey(key);
+    }
+    if (p2 != std::string::npos) {
+      const std::string voice = rest.substr(p2 + 1);
+      if (!voice.empty()) TTS_SETTINGS.setVoice(voice);
+    }
+    TTS_SETTINGS.saveToFile();
+    reply("TTS_OK:CONFIG");
+    return;
+  }
+  if (arg.rfind("TEST:", 0) == 0) {
+    const std::string text(arg.substr(5));
+    if (text.empty()) {
+      reply("TTS_ERR:empty text");
+      return;
+    }
+    const bool ok = tts.speakTestText(text);
+    reply(ok ? "TTS_OK:TEST" : "TTS_ERR:", tts.statusText());
+    return;
+  }
+  reply("TTS_ERR:expected STATUS|CONFIG:<url>|<key>|<voice>|TEST:<text>|STOP|CLEAR");
+}
 #endif  // FREEINK_CAP_AUDIO
 #endif  // SERIAL_TEST_API
 
@@ -2218,7 +2352,7 @@ constexpr Command kCommands[] = {
     {"REBOOT", &cmdReboot},   {"HEAP", &cmdHeap},     {"TTF", &cmdTtf},     {"FS", &cmdFs},
     {"PAGE", &cmdPage},       {"LAB", &cmdLab},       {"IMU", &cmdImu},
 #if FREEINK_CAP_AUDIO
-    {"AUDIO", &cmdAudio},
+    {"AUDIO", &cmdAudio},     {"BT", &cmdBt},         {"TTS", &cmdTts},
 #endif
 #endif
 };

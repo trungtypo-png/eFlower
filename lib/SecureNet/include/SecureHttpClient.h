@@ -113,6 +113,9 @@ class SecureHttpClient {
   // status (after redirects), or a negative SecureHttpError on transport failure.
   int get(const std::string& url, const BodySink& sink, const ProgressFn& progress = nullptr);
 
+  // Streaming POST: sends body and delivers response body to sink in chunks.
+  int post(const std::string& url, const std::string& body, const BodySink& sink, const ProgressFn& progress = nullptr);
+
   // Buffered request (GET/POST/PUT): full body accumulated into getBody(). Use
   // only for small responses (KOSync JSON). Returns HTTP status or negative error.
   int request(const char* method, const std::string& url, const std::string& body = "");

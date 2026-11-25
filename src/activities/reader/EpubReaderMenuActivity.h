@@ -50,6 +50,10 @@ class EpubReaderMenuActivity final : public TabbedUiListActivity {
     READING_STATS_FOR_BOOK,
     BOOK_INFO,
     SEARCH,
+#if FREEINK_CAP_AUDIO
+    TTS_TOGGLE,
+    TTS_PREFETCH_CHAPTER,
+#endif
   };
 
   explicit EpubReaderMenuActivity(

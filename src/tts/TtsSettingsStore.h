@@ -1,0 +1,71 @@
+#pragma once
+
+#include <cstdint>
+#include <string>
+
+class TtsSettingsStore {
+ public:
+  enum OutputMode : uint8_t { OUTPUT_SPEAKER = 0, OUTPUT_BLUETOOTH = 1 };
+
+  static constexpr char FILE_PATH[] = "/.crosspoint/tts_settings.json";
+
+  TtsSettingsStore(const TtsSettingsStore&) = delete;
+  TtsSettingsStore& operator=(const TtsSettingsStore&) = delete;
+
+  static TtsSettingsStore& getInstance();
+
+  bool loadFromFile();
+  void ensureLoaded();
+  bool saveToFile() const;
+
+  const std::string& getServerUrl() const { return serverUrl; }
+  void setServerUrl(const std::string& url);
+
+  const std::string& getApiKey() const { return apiKey; }
+  void setApiKey(const std::string& key) { apiKey = key; }
+
+  const std::string& getVoice() const { return voice; }
+  void setVoice(const std::string& v) { voice = v.empty() ? "vi-VN-HoaiMyNeural" : v; }
+
+  int8_t getRatePercent() const { return ratePercent; }
+  void setRatePercent(int8_t pct);
+  std::string getRateString() const;
+
+  uint8_t getVolume() const { return volume; }
+  void setVolume(uint8_t vol);
+
+  uint8_t getOutputMode() const { return outputMode; }
+  void setOutputMode(uint8_t mode) { outputMode = mode == OUTPUT_BLUETOOTH ? OUTPUT_BLUETOOTH : OUTPUT_SPEAKER; }
+
+  const std::string& getBtDeviceMac() const { return btDeviceMac; }
+  const std::string& getBtDeviceName() const { return btDeviceName; }
+  void setBtDevice(const std::string& mac, const std::string& name);
+  void clearBtDevice();
+
+  bool getAutoPageTurn() const { return autoPageTurn; }
+  void setAutoPageTurn(bool enabled) { autoPageTurn = enabled; }
+
+  uint8_t getKeepRollingChapters() const { return keepRollingChapters; }
+  void setKeepRollingChapters(uint8_t count);
+
+  uint16_t getMaxStorageMb() const { return maxStorageMb; }
+  void setMaxStorageMb(uint16_t mb);
+
+ private:
+  TtsSettingsStore() = default;
+
+  std::string serverUrl;
+  std::string apiKey;
+  std::string voice = "vi-VN-HoaiMyNeural";
+  int8_t ratePercent = 0;
+  uint8_t volume = 70;
+  uint8_t outputMode = OUTPUT_SPEAKER;
+  std::string btDeviceMac;
+  std::string btDeviceName;
+  bool autoPageTurn = true;
+  uint8_t keepRollingChapters = 2;
+  uint16_t maxStorageMb = 100;
+  bool loaded = false;
+};
+
+#define TTS_SETTINGS TtsSettingsStore::getInstance()

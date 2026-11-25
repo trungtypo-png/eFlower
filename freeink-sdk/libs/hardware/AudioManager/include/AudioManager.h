@@ -69,8 +69,11 @@ class AudioManager {
  private:
   struct WavInfo {
     uint32_t sampleRate = 0;
+    uint16_t audioFormat = 1;  // 1 = PCM, 17 (0x0011) = IMA ADPCM
     uint16_t channels = 0;
     uint16_t bitsPerSample = 0;
+    uint16_t blockAlign = 0;
+    uint16_t samplesPerBlock = 0;
     size_t dataStart = 0;
     size_t dataLength = 0;
   };

@@ -43,6 +43,10 @@
 #include <SdCardFont.h>
 #include <Utf8.h>
 #include <esp_heap_caps.h>
+#if FREEINK_CAP_AUDIO
+#include "tts/TtsEngine.h"
+#include "tts/TtsSettingsStore.h"
+#endif
 #include <esp_system.h>
 
 #include <algorithm>
@@ -866,6 +870,9 @@ void EpubReaderActivity::onEnter() {
 
 void EpubReaderActivity::onExit() {
   Activity::onExit();
+#if FREEINK_CAP_AUDIO
+  stopTtsReading();
+#endif
   // The live bars go with the reader, their result unused. ActivityManager holds the render lock here.
   dismissLiveBars();
   // A book's own darkness stays with the book: every other screen draws with the setting.
@@ -1118,6 +1125,10 @@ void EpubReaderActivity::loop() {
       return;
     }
   }
+
+#if FREEINK_CAP_AUDIO
+  serviceTts();
+#endif
 
   bool buttonPrevTurn = false;
   bool buttonNextTurn = false;
@@ -2492,12 +2503,12 @@ bool EpubReaderActivity::warmPageForImageLane(const Page& page, const int spine,
     pendingPreRender = true;
     markStagedForCurrentPage();
   }
-  const char* note = !complete                  ? (preempted  ? " -- preempted by input, retries after the next settle"
-                                                   : building ? " -- left for the lane after the build"
-                                                   : imageWarmGaveUp(spine, pageIndex) ? " -- incomplete, giving up on this page"
-                                                                                       : " -- incomplete, will retry once")
-                     : redraw                   ? " -- on screen, redrawing"
-                     : shownNowCached           ? " -- on screen, input waiting (the next render shows it)"
+  const char* note = !complete        ? (preempted  ? " -- preempted by input, retries after the next settle"
+                                         : building ? " -- left for the lane after the build"
+                                         : imageWarmGaveUp(spine, pageIndex) ? " -- incomplete, giving up on this page"
+                                                                             : " -- incomplete, will retry once")
+                     : redraw         ? " -- on screen, redrawing"
+                     : shownNowCached ? " -- on screen, input waiting (the next render shows it)"
                      : nextPageNowPreRenderable ? " -- next page, pre-rendering it"
                                                 : "";
   LOG_INF("ERS", "Image lane: spine %d page %d warmed in %lums%s (free=%lu contig=%lu)", spine, pageIndex,
@@ -3147,6 +3158,18 @@ void EpubReaderActivity::onReaderMenuConfirm(EpubReaderMenuActivity::MenuAction 
     case EpubReaderMenuActivity::MenuAction::DICTIONARY:
       openDictionary();
       break;
+#if FREEINK_CAP_AUDIO
+    case EpubReaderMenuActivity::MenuAction::TTS_TOGGLE:
+      if (ttsActive_) {
+        stopTtsReading();
+      } else {
+        startTtsReading();
+      }
+      break;
+    case EpubReaderMenuActivity::MenuAction::TTS_PREFETCH_CHAPTER:
+      prefetchTtsChapter();
+      break;
+#endif
     case EpubReaderMenuActivity::MenuAction::FOOTNOTES: {
       // Show each entry's note text when the book-level cache can supply it — see
       // footnotePreviewsForCurrentPage() for when opening the list may gather it.
@@ -9233,3 +9256,97 @@ bool EpubReaderActivity::handleForcedRefresh(const HalDisplay::RefreshMode mode)
   requestUpdate();
   return true;
 }
+
+#if FREEINK_CAP_AUDIO
+void EpubReaderActivity::startTtsReading() {
+  if (!epub || !section || section->hasActiveBuild()) {
+    ttsActive_ = false;
+    return;
+  }
+  TTS_SETTINGS.ensureLoaded();
+  const std::string bookHash = TtsEngine::hashStringHex(epub->getPath());
+  std::vector<TtsEngine::PageJob> jobs;
+  {
+    RenderLock lock(*this);
+    const int savedPage = section->currentPage;
+    const int endPage = std::min<int>(section->pageCount, savedPage + 12);
+    for (int p = savedPage; p < endPage; ++p) {
+      section->currentPage = p;
+      std::unique_ptr<Page> page = section->loadPageFromSectionFile();
+      if (!page) continue;
+      std::string text = TtsEngine::extractPageText(*page);
+      if (text.empty()) continue;
+      jobs.push_back(TtsEngine::PageJob{currentSpineIndex, p, std::move(text),
+                                        TtsEngine::cachePathFor(bookHash, currentSpineIndex, p)});
+    }
+    section->currentPage = savedPage;
+  }
+  if (jobs.empty()) {
+    ttsActive_ = false;
+    return;
+  }
+  ttsPendingResume_ = false;
+  ttsActive_ = TtsEngine::getInstance().startPlayback(bookHash, currentSpineIndex, std::move(jobs));
+}
+
+void EpubReaderActivity::stopTtsReading() {
+  ttsActive_ = false;
+  ttsPendingResume_ = false;
+  TtsEngine::getInstance().stop();
+}
+
+void EpubReaderActivity::prefetchTtsChapter() {
+  if (!epub || !section || section->hasActiveBuild()) return;
+  TTS_SETTINGS.ensureLoaded();
+  const std::string bookHash = TtsEngine::hashStringHex(epub->getPath());
+  std::vector<TtsEngine::PageJob> jobs;
+  {
+    RenderLock lock(*this);
+    const int savedPage = section->currentPage;
+    const int endPage = std::min<int>(section->pageCount, savedPage + 80);
+    for (int p = savedPage; p < endPage; ++p) {
+      section->currentPage = p;
+      std::unique_ptr<Page> page = section->loadPageFromSectionFile();
+      if (!page) continue;
+      std::string text = TtsEngine::extractPageText(*page);
+      if (text.empty()) continue;
+      jobs.push_back(TtsEngine::PageJob{currentSpineIndex, p, std::move(text),
+                                        TtsEngine::cachePathFor(bookHash, currentSpineIndex, p)});
+    }
+    section->currentPage = savedPage;
+  }
+  if (!jobs.empty()) {
+    TtsEngine::getInstance().prefetchOffline(bookHash, currentSpineIndex, std::move(jobs));
+  }
+}
+
+void EpubReaderActivity::serviceTts() {
+  if (!ttsActive_) return;
+  if (ttsPendingResume_) {
+    if (section && !section->hasActiveBuild() && !RenderLock::peek()) {
+      startTtsReading();
+    }
+    return;
+  }
+  auto& tts = TtsEngine::getInstance();
+  tts.tick();
+  if (!tts.isActive()) {
+    ttsActive_ = false;
+    return;
+  }
+  if (tts.takePageFinished()) {
+    if (!TTS_SETTINGS.getAutoPageTurn()) {
+      ttsActive_ = false;
+      return;
+    }
+    if (!RenderLock::peek() && section) {
+      pageTurn(true);
+      if (section && !section->hasActiveBuild()) {
+        startTtsReading();
+      } else {
+        ttsPendingResume_ = true;
+      }
+    }
+  }
+}
+#endif
