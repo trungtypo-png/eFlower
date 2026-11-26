@@ -143,15 +143,14 @@ std::string TtsEngine::cachePathForChunk(const std::string& bookHash, const int 
 
 std::string TtsEngine::cachePathForChapterChunk(const std::string& bookHash, const int spine, const int chunkIdx,
                                                 const std::string& chunkText) {
+  TTS_SETTINGS.ensureLoaded();
+  const std::string cfgSig = TTS_SETTINGS.getVoice() + "|" + TTS_SETTINGS.getSpeedString() + "|e" +
+                             std::to_string(TTS_SETTINGS.getEmotionLevel()) + "|s" + TTS_SETTINGS.getSceneToneString() +
+                             "|v" + TTS_SETTINGS.getVoiceVarianceString() + "|v2|" + chunkText;
+  const std::string h = formatHex32(fnv1a32(cfgSig));
   char buf[192];
-  if (chunkText.empty()) {
-    snprintf(buf, sizeof(buf), "%s/%s/ch_%d/c%d.wav", kTtsCacheRoot, bookHash.c_str(), spine,
-             chunkIdx < 0 ? 0 : chunkIdx);
-  } else {
-    const std::string h = formatHex32(fnv1a32(chunkText));
-    snprintf(buf, sizeof(buf), "%s/%s/ch_%d/c%d_%s.wav", kTtsCacheRoot, bookHash.c_str(), spine,
-             chunkIdx < 0 ? 0 : chunkIdx, h.c_str());
-  }
+  snprintf(buf, sizeof(buf), "%s/%s/ch_%d/c%d_%s.wav", kTtsCacheRoot, bookHash.c_str(), spine,
+           chunkIdx < 0 ? 0 : chunkIdx, h.c_str());
   return std::string(buf);
 }
 
@@ -682,12 +681,16 @@ bool TtsEngine::startChapterPlayback(const std::string& bookHash, const ChapterI
   pruneRollingChapters(bookHash, currentChapter.spine);
   enforceMaxStorage(bookHash, currentChapter.spine);
 
-  const size_t prebufCount = std::min<size_t>(2, allJobs.size());
+  const size_t prebufCount = std::min<size_t>(5, allJobs.size());
   bool prebufCached = true;
+  size_t readyCount = 0;
+  size_t targetIdx = prebufCount - 1;
   for (size_t i = 0; i < prebufCount; ++i) {
-    if (!isValidWavFile(allJobs[i].cachePath)) {
+    if (isValidWavFile(allJobs[i].cachePath)) {
+      ++readyCount;
+    } else {
       prebufCached = false;
-      break;
+      targetIdx = i;
     }
   }
 
@@ -708,7 +711,9 @@ bool TtsEngine::startChapterPlayback(const std::string& bookHash, const ChapterI
     lastNotifiedPage_ = currentChapter.startPage;
     hasNavTarget_ = false;
     hasChapterCrossed_ = false;
-    prebufferTargetIdx_ = prebufCount - 1;
+    prebufferStartIdx_ = 0;
+    prebufferGoalCount_ = prebufCount;
+    prebufferTargetIdx_ = targetIdx;
     activeFirstPath_ = playlist_[prebufferTargetIdx_].cachePath;
   }
 
@@ -738,7 +743,10 @@ bool TtsEngine::startChapterPlayback(const std::string& bookHash, const ChapterI
   waitingForFirstPage_ = true;
   firstPageReady_ = false;
   waitingForNextChunk_ = false;
-  setStatus(WiFi.status() == WL_CONNECTED ? Phase::LoadingAudio : Phase::ConnectingWifi, tr(STR_TTS_PREPARING_WAIT));
+  char prepMsg[64];
+  snprintf(prepMsg, sizeof(prepMsg), tr(STR_TTS_PREBUFFER_PROGRESS), static_cast<unsigned>(readyCount),
+           static_cast<unsigned>(prebufCount));
+  setStatus(WiFi.status() == WL_CONNECTED ? Phase::LoadingAudio : Phase::ConnectingWifi, prepMsg);
   if (!launchPrefetch(std::move(missing), playlist_[prebufferTargetIdx_].cachePath)) {
     waitingForPrebuffer_ = false;
     waitingForFirstPage_ = false;
@@ -902,7 +910,9 @@ void TtsEngine::runPrefetchTask(std::vector<PageJob> jobs) {
     }
     if (orderedCreds.empty()) return -1;
 
-    setStatus(Phase::ConnectingWifi, tr(STR_TTS_DOWNLOADING_AUDIO));
+    if (!waitingForPrebuffer_) {
+      setStatus(Phase::ConnectingWifi, tr(STR_TTS_DOWNLOADING_AUDIO));
+    }
     if (WiFi.getMode() == WIFI_MODE_NULL) startedRadioAtEntry = true;
     bool connected = false;
     WiFi.persistent(false);
@@ -914,7 +924,7 @@ void TtsEngine::runPrefetchTask(std::vector<PageJob> jobs) {
       if (stopRequested_) break;
       LOG_INF("TTS", "Connecting Wi-Fi SSID: %s", cred->ssid.c_str());
       WiFi.begin(cred->ssid.c_str(), cred->password.c_str());
-      const unsigned long deadline = millis() + 15000UL;
+      const unsigned long deadline = millis() + 20000UL;
       while (millis() < deadline && !stopRequested_) {
         if (WiFi.status() == WL_CONNECTED) {
           connected = true;
@@ -957,7 +967,7 @@ void TtsEngine::runPrefetchTask(std::vector<PageJob> jobs) {
   const std::string voiceVariance = TTS_SETTINGS.getVoiceVarianceString();
 
   crosspoint::SecureHttpClient http;
-  http.setTimeout(60000);
+  http.setTimeout(90000);
   http.setAllowInsecureFallback(true);
   http.addHeader("Content-Type", "application/json");
   http.addHeader("X-Device-Id", deviceId());
@@ -980,9 +990,41 @@ void TtsEngine::runPrefetchTask(std::vector<PageJob> jobs) {
     std::lock_guard<std::mutex> lock(mutex_);
     inFlightPaths_.erase(std::remove(inFlightPaths_.begin(), inFlightPaths_.end(), path), inFlightPaths_.end());
   };
+  auto updatePrebufferProgress = [&]() -> bool {
+    if (!waitingForFirstPage_ || !waitingForPrebuffer_) return false;
+    std::vector<std::string> windowPaths;
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      if (prebufferStartIdx_ < playlist_.size() && prebufferGoalCount_ > 0) {
+        const size_t endIdx = std::min(prebufferStartIdx_ + prebufferGoalCount_, playlist_.size());
+        windowPaths.reserve(endIdx - prebufferStartIdx_);
+        for (size_t idx = prebufferStartIdx_; idx < endIdx; ++idx) {
+          windowPaths.push_back(playlist_[idx].cachePath);
+        }
+      }
+    }
+    if (windowPaths.empty()) return false;
+    size_t readyCount = 0;
+    for (const auto& wp : windowPaths) {
+      if (isValidWavFile(wp)) ++readyCount;
+    }
+    char msg[64];
+    snprintf(msg, sizeof(msg), tr(STR_TTS_PREBUFFER_PROGRESS), static_cast<unsigned>(readyCount),
+             static_cast<unsigned>(windowPaths.size()));
+    setStatus(Phase::LoadingAudio, msg);
+    if (readyCount >= windowPaths.size()) {
+      std::lock_guard<std::mutex> lock(mutex_);
+      if (waitingForFirstPage_ && waitingForPrebuffer_) {
+        firstPageReady_ = true;
+      }
+    }
+    return true;
+  };
 
   if (waitingForFirstPage_) {
-    setStatus(Phase::LoadingAudio, tr(STR_TTS_DOWNLOADING_AUDIO));
+    if (!updatePrebufferProgress()) {
+      setStatus(Phase::LoadingAudio, tr(STR_TTS_DOWNLOADING_AUDIO));
+    }
   }
 
   for (const auto& job : jobs) {
@@ -993,6 +1035,7 @@ void TtsEngine::runPrefetchTask(std::vector<PageJob> jobs) {
     }
     if (isValidWavFile(job.cachePath)) {
       markReadyIfTarget(job.cachePath);
+      updatePrebufferProgress();
       ++doneCount;
       removeInFlight(job.cachePath);
       continue;
@@ -1000,12 +1043,14 @@ void TtsEngine::runPrefetchTask(std::vector<PageJob> jobs) {
     if (WiFi.status() != WL_CONNECTED && ensureWifiConnected() <= 0) {
       if (waitingForFirstPage_) {
         waitingForFirstPage_ = false;
+        waitingForPrebuffer_ = false;
+        waitingForNextChunk_ = false;
         active_ = audio_.isPlaying();
         setStatus(Phase::Error, tr(STR_TTS_ERR_WIFI_CONNECT));
       }
       break;
     }
-    if (waitingForFirstPage_ && isTargetFirst(job.cachePath)) {
+    if (waitingForFirstPage_ && isTargetFirst(job.cachePath) && !waitingForPrebuffer_) {
       setStatus(Phase::LoadingAudio, tr(STR_TTS_DOWNLOADING_AUDIO));
     }
 
@@ -1075,6 +1120,7 @@ void TtsEngine::runPrefetchTask(std::vector<PageJob> jobs) {
       if (Storage.rename(tmpPath.c_str(), job.cachePath.c_str())) {
         ++doneCount;
         markReadyIfTarget(job.cachePath);
+        updatePrebufferProgress();
         if (!active_) {
           char msg[64];
           snprintf(msg, sizeof(msg), tr(STR_TTS_PREFETCH_PROGRESS), static_cast<unsigned>(doneCount),
@@ -1194,10 +1240,23 @@ void TtsEngine::tick() {
       waitingForFirstPage_ = false;
       if (waitingForPrebuffer_) {
         waitingForPrebuffer_ = false;
-        if (!playlist_.empty()) {
-          pathToPlay = isValidWavFile(playlist_[0].cachePath) ? playlist_[0].cachePath : activeFirstPath_;
+        if (!playlist_.empty() && prebufferStartIdx_ < playlist_.size()) {
+          pathToPlay = isValidWavFile(playlist_[prebufferStartIdx_].cachePath) ? playlist_[prebufferStartIdx_].cachePath
+                                                                              : activeFirstPath_;
         } else {
           pathToPlay = activeFirstPath_;
+        }
+        if (waitingForNextChunk_ && playlistIdx_ < playlist_.size()) {
+          waitingForNextChunk_ = false;
+          const auto& cur = playlist_[playlistIdx_];
+          if (cur.spine != lastNotifiedSpine_ || cur.page != lastNotifiedPage_) {
+            nextSpine = cur.spine;
+            nextPage = cur.page;
+            emitNavAfterStart = true;
+            if (cur.spine != lastNotifiedSpine_) emitCrossAfterStart = true;
+            lastNotifiedSpine_ = cur.spine;
+            lastNotifiedPage_ = cur.page;
+          }
         }
       } else {
         pathToPlay = activeFirstPath_;
@@ -1241,8 +1300,8 @@ void TtsEngine::tick() {
     {
       std::lock_guard<std::mutex> lock(mutex_);
       pathToCheck = activeFirstPath_;
-      if (waitingForPrebuffer_ && !playlist_.empty()) {
-        fallbackPath = playlist_[0].cachePath;
+      if (waitingForPrebuffer_ && prebufferStartIdx_ < playlist_.size()) {
+        fallbackPath = playlist_[prebufferStartIdx_].cachePath;
       }
     }
     if (!pathToCheck.empty() && isValidWavFile(pathToCheck)) {
@@ -1301,6 +1360,8 @@ void TtsEngine::tick() {
           return;
         }
         bool inFlight = false;
+        size_t rebufGoal = 1;
+        size_t rebufReady = 0;
         if (prefetching_.load()) {
           std::lock_guard<std::mutex> lock(mutex_);
           for (const auto& p : inFlightPaths_) {
@@ -1310,17 +1371,48 @@ void TtsEngine::tick() {
             }
           }
           if (inFlight) {
-            activeFirstPath_ = nextPath;
+            const size_t rebufEnd = std::min<size_t>(playlistIdx_ + 3, playlist_.size());
+            size_t targetIdx = playlistIdx_;
+            for (size_t idx = playlistIdx_; idx < rebufEnd; ++idx) {
+              const std::string& candPath = playlist_[idx].cachePath;
+              for (const auto& ip : inFlightPaths_) {
+                if (ip == candPath) {
+                  targetIdx = idx;
+                  break;
+                }
+              }
+            }
+            prebufferStartIdx_ = playlistIdx_;
+            prebufferGoalCount_ = rebufEnd - playlistIdx_;
+            prebufferTargetIdx_ = targetIdx;
+            rebufGoal = prebufferGoalCount_;
+            activeFirstPath_ = playlist_[targetIdx].cachePath;
             firstPageReady_ = false;
+            waitingForPrebuffer_ = true;
             waitingForFirstPage_ = true;
             waitingForNextChunk_ = true;
           }
         }
         if (inFlight) {
-          setStatus(Phase::LoadingAudio, tr(STR_TTS_DOWNLOADING_AUDIO));
-          if (isValidWavFile(nextPath)) {
+          size_t endIdx = 0;
+          std::vector<std::string> checkPaths;
+          {
             std::lock_guard<std::mutex> lock(mutex_);
-            if (waitingForFirstPage_ && activeFirstPath_ == nextPath) {
+            endIdx = std::min(prebufferStartIdx_ + prebufferGoalCount_, playlist_.size());
+            for (size_t idx = prebufferStartIdx_; idx < endIdx; ++idx) {
+              checkPaths.push_back(playlist_[idx].cachePath);
+            }
+          }
+          for (const auto& cp : checkPaths) {
+            if (isValidWavFile(cp)) ++rebufReady;
+          }
+          char msg[64];
+          snprintf(msg, sizeof(msg), tr(STR_TTS_PREBUFFER_PROGRESS), static_cast<unsigned>(rebufReady),
+                   static_cast<unsigned>(rebufGoal));
+          setStatus(Phase::LoadingAudio, msg);
+          if (rebufReady >= rebufGoal) {
+            std::lock_guard<std::mutex> lock(mutex_);
+            if (waitingForFirstPage_ && waitingForPrebuffer_) {
               firstPageReady_ = true;
             }
           }

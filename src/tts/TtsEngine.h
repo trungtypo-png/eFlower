@@ -145,6 +145,8 @@ class TtsEngine {
   int activeSpine_ = 0;
   std::vector<PageJob> playlist_;
   size_t playlistIdx_ = 0;
+  size_t prebufferStartIdx_ = 0;
+  size_t prebufferGoalCount_ = 0;
   size_t prebufferTargetIdx_ = 0;
   std::atomic<bool> waitingForPrebuffer_{false};
   std::atomic<bool> prebufferReady_{false};

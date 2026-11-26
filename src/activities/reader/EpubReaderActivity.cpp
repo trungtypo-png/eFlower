@@ -3205,6 +3205,12 @@ void EpubReaderActivity::onReaderMenuConfirm(EpubReaderMenuActivity::MenuAction 
       prefetchTtsChapter();
       syncTtsToastFromEngine(true);
       break;
+    case EpubReaderMenuActivity::MenuAction::TTS_CLEAR_CACHE:
+      stopTtsReading();
+      TtsEngine::getInstance().clearCache();
+      queueTtsToast(tr(STR_TTS_CACHE_CLEARED), 1800UL, false, true);
+      requestUpdate();
+      break;
 #endif
     case EpubReaderMenuActivity::MenuAction::FOOTNOTES: {
       // Show each entry's note text when the book-level cache can supply it — see

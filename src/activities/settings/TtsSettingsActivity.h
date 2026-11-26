@@ -34,6 +34,7 @@ class TtsSettingsActivity final : public UiListActivity {
   bool watchingStatus_ = false;
   int rowCount_ = 0;
   std::string statusMsg_;
+  std::string cacheStatusMsg_;
   std::string rowLabels_[kMaxRows];
   std::string rowSubtitles_[kMaxRows];
   freeink::ui::ListItem rowItems_[kMaxRows];

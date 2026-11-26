@@ -430,6 +430,7 @@ void EpubReaderMenuActivity::buildMenuItems(bool hasFootnotes, bool hasStarredPa
 #if FREEINK_CAP_AUDIO
   toolsItems.push_back(SettingInfo::Action(StrId::STR_TTS_READ_ALOUD, SettingAction::None));
   toolsItems.push_back(SettingInfo::Action(StrId::STR_TTS_PREFETCH_CHAPTER, SettingAction::None));
+  toolsItems.push_back(SettingInfo::Action(StrId::STR_TTS_CLEAR_CACHE, SettingAction::None));
 #endif
   toolsItems.push_back(SettingInfo::Action(StrId::STR_SCREENSHOT_BUTTON, SettingAction::None));
   toolsItems.push_back(SettingInfo::Action(StrId::STR_DISPLAY_QR, SettingAction::None));
@@ -506,6 +507,8 @@ EpubReaderMenuActivity::MenuAction EpubReaderMenuActivity::actionForNameId(StrId
       return MenuAction::TTS_TOGGLE;
     case StrId::STR_TTS_PREFETCH_CHAPTER:
       return MenuAction::TTS_PREFETCH_CHAPTER;
+    case StrId::STR_TTS_CLEAR_CACHE:
+      return MenuAction::TTS_CLEAR_CACHE;
     case StrId::STR_TTS_SUBMENU:
       return MenuAction::TTS_SETTINGS_SUBMENU;
 #endif

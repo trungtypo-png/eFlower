@@ -52,6 +52,10 @@ void TtsSettingsActivity::rebuildRows() {
     setRow(tr(STR_TTS_SPEED), TTS_SETTINGS.getSpeedString());
     setRow(tr(STR_TTS_EMOTION), TTS_SETTINGS.getEmotionLabel());
     setRow(tr(STR_TTS_PREFETCH_CHAPTER), statusMsg_.empty() ? tr(STR_TTS_PREFETCH_HINT) : statusMsg_);
+    const unsigned usedMb = static_cast<unsigned>(TtsEngine::getInstance().cacheUsageBytes() / (1024ULL * 1024ULL));
+    snprintf(buf, sizeof(buf), tr(STR_TTS_CACHE_USAGE), usedMb,
+             static_cast<unsigned>(TTS_SETTINGS.getMaxStorageMb()));
+    setRow(tr(STR_TTS_CLEAR_CACHE), cacheStatusMsg_.empty() ? std::string(buf) : cacheStatusMsg_);
     rowCount_ = n;
     return;
   }
@@ -140,6 +144,10 @@ void TtsSettingsActivity::activateIndex(const int index) {
           watchingStatus_ = true;
           statusMsg_ = tr(STR_TTS_PREFETCH_WAIT);
         }
+        break;
+      case 4:
+        TtsEngine::getInstance().clearCache();
+        cacheStatusMsg_ = tr(STR_TTS_CACHE_CLEARED);
         break;
       default:
         break;
