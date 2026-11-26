@@ -22,6 +22,7 @@ class TtsEngine {
     std::string text;
     std::string cachePath;
     std::string bookId;
+    int chunkIdx = 0;
   };
 
   struct ChunkSpan {
@@ -90,6 +91,10 @@ class TtsEngine {
   bool takeNavigationTarget(int& outSpine, int& outPage);
   bool takeChapterCrossed(int& outNewSpine);
   bool hasMoreInPlaylist() const;
+  bool takeRefillCursor(int& outSpine, size_t& outNextChunkIdx);
+  bool refillFromChapter(const std::string& bookHash, ChapterInput chapter, size_t startChunkIdx);
+  void deferRefillRetry(uint32_t delayMs = 3000);
+  void markPlaylistEof();
 
   void stop();
   void setVolume(uint8_t vol);
@@ -113,6 +118,7 @@ class TtsEngine {
 
   void setStatus(Phase p, const std::string& text);
   bool startAudioFile(const std::string& path);
+  void installGaplessCallback();
   bool launchPrefetch(std::vector<PageJob> jobs, std::string firstPlayPath);
   void stopPrefetchTask();
   static void prefetchTaskEntry(void* arg);
@@ -146,10 +152,16 @@ class TtsEngine {
   struct PlaylistItem {
     int spine = 0;
     int page = 0;
+    int chunkIdx = 0;
     std::string cachePath;
   };
   std::vector<PlaylistItem> playlist_;
   size_t playlistIdx_ = 0;
+  int tailSpine_ = -1;
+  size_t tailNextChunkIdx_ = 0;
+  bool refillRequested_ = false;
+  bool playlistEof_ = false;
+  unsigned long nextRefillRetryMs_ = 0;
   size_t prebufferStartIdx_ = 0;
   size_t prebufferGoalCount_ = 0;
   size_t prebufferTargetIdx_ = 0;

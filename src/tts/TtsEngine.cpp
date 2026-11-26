@@ -378,6 +378,46 @@ std::string TtsEngine::prefetchDoneText() const {
   return prefetchDoneText_;
 }
 
+void TtsEngine::installGaplessCallback() {
+  audio_.setNextSourceCallback([this](freeink::AudioManager::WavSource& nextSource) -> bool {
+    if (!active_.load() || stopRequested_.load()) return false;
+    std::string nextPath;
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      if (playlist_.empty() || playlistIdx_ + 1 >= playlist_.size()) return false;
+      nextPath = playlist_[playlistIdx_ + 1].cachePath;
+    }
+    if (nextPath.empty()) return false;
+    auto nextFile = std::make_shared<HalFile>(Storage.open(nextPath.c_str()));
+    if (!(*nextFile) || nextFile->isDirectory() || nextFile->fileSize() <= 44) return false;
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      if (!active_.load() || stopRequested_.load() || playlistIdx_ + 1 >= playlist_.size() ||
+          playlist_[playlistIdx_ + 1].cachePath != nextPath) {
+        return false;
+      }
+      const int prevSpine = playlist_[playlistIdx_].spine;
+      ++playlistIdx_;
+      const int curSpine = playlist_[playlistIdx_].spine;
+      const int curPage = playlist_[playlistIdx_].page;
+      if (curSpine != lastNotifiedSpine_ || curPage != lastNotifiedPage_) {
+        navTargetSpine_ = curSpine;
+        navTargetPage_ = curPage;
+        hasNavTarget_ = true;
+        if (curSpine != prevSpine) {
+          crossedSpine_ = curSpine;
+          hasChapterCrossed_ = true;
+        }
+        lastNotifiedSpine_ = curSpine;
+        lastNotifiedPage_ = curPage;
+      }
+    }
+    nextSource.read = [nextFile](uint8_t* dst, size_t len) -> int { return nextFile->read(dst, len); };
+    nextSource.seek = [nextFile](size_t pos) -> bool { return nextFile->seek(pos); };
+    return true;
+  });
+}
+
 bool TtsEngine::startAudioFile(const std::string& path) {
   for (int attempt = 0; attempt < 2; ++attempt) {
     auto file = std::make_shared<HalFile>(Storage.open(path.c_str()));
@@ -403,6 +443,7 @@ bool TtsEngine::startAudioFile(const std::string& path) {
 
 bool TtsEngine::startPlayback(const std::string& bookHash, const int currentSpine, std::vector<PageJob> jobs) {
   stop();
+  audio_.setNextSourceCallback(nullptr);
   std::vector<PageJob> chunkJobs = expandJobsToChunks(bookHash, jobs);
   if (chunkJobs.empty()) {
     setStatus(Phase::Error, tr(STR_TTS_NO_TEXT_PAGE));
@@ -632,6 +673,7 @@ std::vector<TtsEngine::PageJob> TtsEngine::buildChapterChunkJobs(const std::stri
     PageJob j;
     j.spine = chapter.spine;
     j.page = targetPage;
+    j.chunkIdx = static_cast<int>(i);
     j.text = sp.text;
     j.cachePath = cachePathForChapterChunk(bookHash, chapter.spine, static_cast<int>(i), sp.text);
     j.bookId = chapter.bookId;
@@ -717,7 +759,7 @@ bool TtsEngine::startChapterPlayback(const std::string& bookHash, ChapterInput c
   newPlaylist.reserve(allJobs.size());
   std::vector<PageJob> missing;
   for (auto& j : allJobs) {
-    newPlaylist.push_back(PlaylistItem{j.spine, j.page, j.cachePath});
+    newPlaylist.push_back(PlaylistItem{j.spine, j.page, j.chunkIdx, j.cachePath});
     if (!isValidWavFile(j.cachePath)) {
       missing.push_back(std::move(j));
     }
@@ -731,6 +773,11 @@ bool TtsEngine::startChapterPlayback(const std::string& bookHash, ChapterInput c
     std::lock_guard<std::mutex> lock(mutex_);
     playlist_ = std::move(newPlaylist);
     playlistIdx_ = 0;
+    tailSpine_ = playlist_.back().spine;
+    tailNextChunkIdx_ = static_cast<size_t>(playlist_.back().chunkIdx) + 1;
+    refillRequested_ = false;
+    playlistEof_ = false;
+    nextRefillRetryMs_ = 0;
     activePageChunks_.clear();
     activeChunkIdx_ = 0;
     activeBookHash_ = bookHash;
@@ -749,6 +796,7 @@ bool TtsEngine::startChapterPlayback(const std::string& bookHash, ChapterInput c
 
   active_ = true;
   stopRequested_ = false;
+  installGaplessCallback();
 
   if (prebufCached) {
     waitingForPrebuffer_ = false;
@@ -842,7 +890,87 @@ bool TtsEngine::appendChapterToPlaylist(const std::string& bookHash, const Chapt
   if (playlist_.empty()) return false;
   playlist_.reserve(playlist_.size() + jobs.size());
   for (auto& j : jobs) {
-    playlist_.push_back(PlaylistItem{j.spine, j.page, std::move(j.cachePath)});
+    playlist_.push_back(PlaylistItem{j.spine, j.page, j.chunkIdx, std::move(j.cachePath)});
+  }
+  tailSpine_ = playlist_.back().spine;
+  tailNextChunkIdx_ = static_cast<size_t>(playlist_.back().chunkIdx) + 1;
+  return true;
+}
+
+bool TtsEngine::takeRefillCursor(int& outSpine, size_t& outNextChunkIdx) {
+  std::lock_guard<std::mutex> lock(mutex_);
+  if (!active_.load() || prefetching_.load() || waitingForFirstPage_.load() || stopRequested_.load() ||
+      playlistEof_ || refillRequested_ || playlist_.empty()) {
+    return false;
+  }
+  if (nextRefillRetryMs_ != 0 && static_cast<long>(millis() - nextRefillRetryMs_) < 0) {
+    return false;
+  }
+  const size_t remaining = (playlistIdx_ < playlist_.size()) ? (playlist_.size() - 1 - playlistIdx_) : 0;
+  if (remaining > 12) return false;
+  refillRequested_ = true;
+  outSpine = tailSpine_;
+  outNextChunkIdx = tailNextChunkIdx_;
+  return true;
+}
+
+void TtsEngine::deferRefillRetry(const uint32_t delayMs) {
+  std::lock_guard<std::mutex> lock(mutex_);
+  refillRequested_ = false;
+  nextRefillRetryMs_ = millis() + delayMs;
+}
+
+void TtsEngine::markPlaylistEof() {
+  std::lock_guard<std::mutex> lock(mutex_);
+  playlistEof_ = true;
+  refillRequested_ = false;
+}
+
+bool TtsEngine::refillFromChapter(const std::string& bookHash, ChapterInput chapter, const size_t startChunkIdx) {
+  auto jobs = buildChapterChunkJobs(bookHash, chapter, startChunkIdx);
+  chapter.text.clear();
+  chapter.text.shrink_to_fit();
+  chapter.pageEndBytes.clear();
+  if (jobs.size() > 40) jobs.resize(40);
+  if (jobs.empty()) return false;
+
+  std::vector<PlaylistItem> added;
+  added.reserve(jobs.size());
+  std::vector<PageJob> missing;
+  for (auto& j : jobs) {
+    added.push_back(PlaylistItem{j.spine, j.page, j.chunkIdx, j.cachePath});
+    if (!isValidWavFile(j.cachePath)) {
+      missing.push_back(std::move(j));
+    }
+  }
+  jobs.clear();
+  jobs.shrink_to_fit();
+
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (!active_.load() || stopRequested_.load()) {
+      refillRequested_ = false;
+      return false;
+    }
+    if (!waitingForPrebuffer_.load() && playlistIdx_ > 0 && playlistIdx_ < playlist_.size()) {
+      playlist_.erase(playlist_.begin(), playlist_.begin() + playlistIdx_);
+      playlistIdx_ = 0;
+      prebufferStartIdx_ = 0;
+    }
+    playlist_.reserve(playlist_.size() + added.size());
+    playlist_.insert(playlist_.end(), std::make_move_iterator(added.begin()), std::make_move_iterator(added.end()));
+    tailSpine_ = playlist_.back().spine;
+    tailNextChunkIdx_ = static_cast<size_t>(playlist_.back().chunkIdx) + 1;
+    refillRequested_ = false;
+    playlistEof_ = false;
+    nextRefillRetryMs_ = 0;
+    activePageChunks_.clear();
+  }
+
+  if (!missing.empty() && !prefetching_.load()) {
+    LOG_INF("TTS", "Rolling refill queued %u missing chunks (tail spine=%d chunk=%u)",
+            static_cast<unsigned>(missing.size()), tailSpine_, static_cast<unsigned>(tailNextChunkIdx_));
+    launchPrefetch(std::move(missing), std::string());
   }
   return true;
 }
@@ -959,7 +1087,7 @@ void TtsEngine::runPrefetchTask(std::vector<PageJob> jobs) {
     }
     if (orderedCreds.empty()) return -1;
 
-    if (!waitingForPrebuffer_) {
+    if (!waitingForPrebuffer_ && !active_) {
       setStatus(Phase::ConnectingWifi, tr(STR_TTS_DOWNLOADING_AUDIO));
     }
     if (WiFi.getMode() == WIFI_MODE_NULL) startedRadioAtEntry = true;
@@ -1276,7 +1404,7 @@ void TtsEngine::runPrefetchTask(std::vector<PageJob> jobs) {
       }
     }
   }
-  if (!stopRequested_ && doneCount > 0) {
+  if (!stopRequested_ && doneCount > 0 && !active_) {
     char msg[80];
     snprintf(msg, sizeof(msg), tr(STR_TTS_PREFETCH_DONE_COUNT), static_cast<unsigned>(doneCount),
              static_cast<unsigned>(jobs.size()));
@@ -1285,9 +1413,7 @@ void TtsEngine::runPrefetchTask(std::vector<PageJob> jobs) {
       prefetchDoneText_ = msg;
     }
     prefetchDoneSeq_.fetch_add(1);
-    if (!active_) {
-      setStatus(Phase::PrefetchDone, msg);
-    }
+    setStatus(Phase::PrefetchDone, msg);
   }
   http.close();
   if (broughtUpWifi) {
@@ -1591,6 +1717,7 @@ void TtsEngine::stopPrefetchTask() {
 
 void TtsEngine::stop() {
   stopPrefetchTask();
+  audio_.setNextSourceCallback(nullptr);
   active_ = false;
   waitingForFirstPage_ = false;
   waitingForPrebuffer_ = false;
@@ -1602,6 +1729,12 @@ void TtsEngine::stop() {
     std::lock_guard<std::mutex> lock(mutex_);
     playlist_.clear();
     playlistIdx_ = 0;
+    tailSpine_ = -1;
+    tailNextChunkIdx_ = 0;
+    refillRequested_ = false;
+    playlistEof_ = false;
+    nextRefillRetryMs_ = 0;
+    activePageChunks_.clear();
     hasNavTarget_ = false;
     hasChapterCrossed_ = false;
   }

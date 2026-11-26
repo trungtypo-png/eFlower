@@ -9614,6 +9614,46 @@ void EpubReaderActivity::serviceTts() {
     }
   }
 
+  int refillSpine = -1;
+  size_t refillChunkIdx = 0;
+  if (!RenderLock::peek() && epub && section && !section->hasActiveBuild() &&
+      tts.takeRefillCursor(refillSpine, refillChunkIdx)) {
+    const std::string bookHash = TtsEngine::hashStringHex(epub->getPath());
+    TtsEngine::ChapterInput ch;
+    {
+      RenderLock lock(*this);
+      if (refillSpine == currentSpineIndex) {
+        ch = collectChapterInput(*section, refillSpine, 0, bookHash);
+      } else if (refillSpine >= 0 && refillSpine < epub->getSpineItemsCount()) {
+        Section s(epub, refillSpine, renderer);
+        if (s.loadSectionFile(makeSectionBuildParams())) {
+          ch = collectChapterInput(s, refillSpine, 0, bookHash);
+        }
+      }
+    }
+    bool refilled = !ch.text.empty() && tts.refillFromChapter(bookHash, std::move(ch), refillChunkIdx);
+    if (!refilled && TTS_SETTINGS.getAutoPageTurn() && refillSpine + 1 < epub->getSpineItemsCount()) {
+      TtsEngine::ChapterInput nextCh;
+      {
+        RenderLock lock(*this);
+        Section nextSec(epub, refillSpine + 1, renderer);
+        if (nextSec.loadSectionFile(makeSectionBuildParams())) {
+          nextCh = collectChapterInput(nextSec, refillSpine + 1, 0, bookHash);
+        }
+      }
+      if (!nextCh.text.empty()) {
+        refilled = tts.refillFromChapter(bookHash, std::move(nextCh), 0);
+      }
+    }
+    if (!refilled) {
+      if (TTS_SETTINGS.getAutoPageTurn() && refillSpine + 1 < epub->getSpineItemsCount()) {
+        tts.deferRefillRetry(3000);
+      } else {
+        tts.markPlaylistEof();
+      }
+    }
+  }
+
   if (tts.takePageFinished()) {
     ttsPageTurnPending_ = true;
   }

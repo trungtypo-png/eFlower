@@ -483,6 +483,21 @@ void AudioManager::taskLoopMetalio() {
   bool ok = true;
   const bool streaming = wav_.dataLength == 0;
   bool eof = false;
+  auto tryChainNextSource = [&]() -> bool {
+    if (!nextSourceCb_ || stopRequested_) return false;
+    WavSource nextSrc;
+    if (!nextSourceCb_(nextSrc)) return false;
+    WavInfo nextWav;
+    if (!parseWavHeader(nextSrc, nextWav)) return false;
+    if (nextWav.sampleRate != wav_.sampleRate || nextWav.channels != wav_.channels ||
+        nextWav.audioFormat != wav_.audioFormat || nextWav.dataLength == 0 || !nextSrc.seek ||
+        !nextSrc.seek(nextWav.dataStart)) {
+      return false;
+    }
+    source_ = std::move(nextSrc);
+    wav_ = nextWav;
+    return true;
+  };
   auto writeAll = [&](const void* data, size_t bytes) {
     const auto* p = static_cast<const uint8_t*>(data);
     while (bytes && !stopRequested_) {
@@ -542,8 +557,13 @@ void AudioManager::taskLoopMetalio() {
     };
     while (ok && !stopRequested_) {
       if (consumed >= wav_.dataLength) {
-        if (!loop_ || !source_.seek(wav_.dataStart)) break;
-        consumed = 0;
+        if (loop_ && source_.seek(wav_.dataStart)) {
+          consumed = 0;
+        } else if (tryChainNextSource()) {
+          consumed = 0;
+        } else {
+          break;
+        }
       }
       const size_t left = wav_.dataLength - consumed;
       const size_t want = left < wav_.blockAlign ? left : wav_.blockAlign;
@@ -580,8 +600,13 @@ void AudioManager::taskLoopMetalio() {
   } else {
   while (ok && !stopRequested_ && !eof) {
     if (!streaming && consumed == wav_.dataLength) {
-      if (!loop_ || !source_.seek(wav_.dataStart)) break;
-      consumed = 0;
+      if (loop_ && source_.seek(wav_.dataStart)) {
+        consumed = 0;
+      } else if (tryChainNextSource()) {
+        consumed = 0;
+      } else {
+        break;
+      }
     }
     const size_t capacity = 128 * frameBytes;
     size_t want = capacity;
@@ -719,6 +744,8 @@ void AudioManager::taskLoop() {
   vTaskDelete(nullptr);
 }
 
+void AudioManager::setNextSourceCallback(NextSourceCallback cb) { nextSourceCb_ = std::move(cb); }
+
 }  // namespace freeink
 
 #else  // !FREEINK_CAP_AUDIO — stubs so callers need no #ifdefs
@@ -727,6 +754,7 @@ namespace freeink {
 bool AudioManager::present() const { return false; }
 bool AudioManager::begin() { return false; }
 void AudioManager::setVolume(uint8_t) {}
+void AudioManager::setNextSourceCallback(NextSourceCallback) {}
 bool AudioManager::play(const WavSource&, bool) { return false; }
 bool AudioManager::playPcmStream(std::function<int(uint8_t*, size_t)>, uint32_t, uint16_t) { return false; }
 bool AudioManager::playBuffer(const uint8_t*, size_t, bool) { return false; }

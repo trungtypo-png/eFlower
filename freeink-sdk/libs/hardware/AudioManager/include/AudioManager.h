@@ -46,6 +46,11 @@ class AudioManager {
   // Output volume, 0-100 (codec registers, or software gain on Metalio).
   void setVolume(uint8_t percent);
 
+  // Optional callback invoked when the current non-looping WAV reaches EOF
+  // to chain the next WAV seamlessly without stopping I2S.
+  using NextSourceCallback = std::function<bool(WavSource& nextSource)>;
+  void setNextSourceCallback(NextSourceCallback cb);
+
   // Starts WAV playback (16-bit PCM, mono or stereo, 8-48 kHz). Stops any
   // current playback first. loop=true replays until stop(). Metalio accepts
   // 16 kHz only, matching its external module clock. Callbacks must return
@@ -100,6 +105,7 @@ class AudioManager {
   WavSource source_;
   WavInfo wav_;
   bool loop_ = false;
+  NextSourceCallback nextSourceCb_;
 
   void* txChan_ = nullptr;  // i2s_chan_handle_t (kept void* to slim the header)
   volatile bool chanEnabled_ = false;
