@@ -384,6 +384,11 @@ bool AudioManager::startPlayback(const WavSource& source, const WavInfo& info, b
 }
 
 bool AudioManager::play(const WavSource& source, bool loop) {
+  return playAtOffset(source, 0, 0, loop);
+}
+
+bool AudioManager::playAtOffset(const WavSource& source, size_t startDataOffset, const uint32_t startMs,
+                                const bool loop) {
   if (!source.read || !source.seek) return false;
   if (!begun_ && !begin()) return false;
   stop();
@@ -399,7 +404,16 @@ bool AudioManager::play(const WavSource& source, bool loop) {
     if (info.audioFormat == 1 && info.dataLength % (info.channels * sizeof(int16_t)) != 0) return false;
   }
 #endif
-  if (!source.seek(info.dataStart)) return false;
+  size_t alignedOffset = 0;
+  if (startDataOffset > 0 && startDataOffset < info.dataLength) {
+    const size_t align = (info.audioFormat == 17) ? info.blockAlign : (info.channels * sizeof(int16_t));
+    alignedOffset = align > 0 ? (startDataOffset / align) * align : startDataOffset;
+    if (alignedOffset >= info.dataLength) alignedOffset = 0;
+  }
+  if (!source.seek(info.dataStart + alignedOffset)) return false;
+  initialDataOffset_ = alignedOffset;
+  initialPlayMs_ = startMs;
+  playedMs_.store(startMs);
   return startPlayback(source, info, loop);
 }
 
@@ -414,6 +428,9 @@ bool AudioManager::playPcmStream(std::function<int(uint8_t* dst, size_t len)> re
     return false;
   }
 #endif
+  initialDataOffset_ = 0;
+  initialPlayMs_ = 0;
+  playedMs_.store(0);
   WavSource src;
   src.read = std::move(read);
   WavInfo info;
@@ -429,6 +446,9 @@ bool AudioManager::playBuffer(const uint8_t* data, size_t len, bool loop) {
   if (!data || len == 0) return false;
   // Shared offset state lives in the lambdas; play() copies them.
   auto offset = std::make_shared<size_t>(0);
+  initialDataOffset_ = 0;
+  initialPlayMs_ = 0;
+  playedMs_.store(0);
   WavSource src;
   src.read = [data, len, offset](uint8_t* dst, size_t want) -> int {
     const size_t left = len - *offset;
@@ -479,7 +499,8 @@ void AudioManager::taskLoopMetalio() {
   uint8_t input[512];
   int32_t slots[256] = {};
   const size_t frameBytes = wav_.channels * sizeof(int16_t);
-  size_t consumed = 0;
+  size_t consumed = initialDataOffset_;
+  uint64_t decodedSamples = 0;
   bool ok = true;
   const bool streaming = wav_.dataLength == 0;
   bool eof = false;
@@ -561,6 +582,10 @@ void AudioManager::taskLoopMetalio() {
           consumed = 0;
         } else if (tryChainNextSource()) {
           consumed = 0;
+          initialDataOffset_ = 0;
+          initialPlayMs_ = 0;
+          decodedSamples = 0;
+          playedMs_.store(0);
         } else {
           break;
         }
@@ -593,6 +618,8 @@ void AudioManager::taskLoopMetalio() {
         }
       }
       consumed += filled;
+      decodedSamples += emitted;
+      playedMs_.store(initialPlayMs_ + static_cast<uint32_t>((decodedSamples * 1000ULL) / wav_.sampleRate));
     }
     if (ok && !stopRequested_ && slotFrames > 0) {
       ok = writeAll(slots, slotFrames * 2 * sizeof(int32_t));
@@ -604,6 +631,10 @@ void AudioManager::taskLoopMetalio() {
         consumed = 0;
       } else if (tryChainNextSource()) {
         consumed = 0;
+        initialDataOffset_ = 0;
+        initialPlayMs_ = 0;
+        decodedSamples = 0;
+        playedMs_.store(0);
       } else {
         break;
       }
@@ -640,6 +671,8 @@ void AudioManager::taskLoopMetalio() {
       }
       ok = writeAll(slots, frames * 2 * sizeof(int32_t));
       consumed += frames * frameBytes;
+      decodedSamples += frames;
+      playedMs_.store(initialPlayMs_ + static_cast<uint32_t>((decodedSamples * 1000ULL) / wav_.sampleRate));
     }
     if (!ok) break;
   }
@@ -756,6 +789,7 @@ bool AudioManager::begin() { return false; }
 void AudioManager::setVolume(uint8_t) {}
 void AudioManager::setNextSourceCallback(NextSourceCallback) {}
 bool AudioManager::play(const WavSource&, bool) { return false; }
+bool AudioManager::playAtOffset(const WavSource&, size_t, uint32_t, bool) { return false; }
 bool AudioManager::playPcmStream(std::function<int(uint8_t*, size_t)>, uint32_t, uint16_t) { return false; }
 bool AudioManager::playBuffer(const uint8_t*, size_t, bool) { return false; }
 void AudioManager::stop() {}

@@ -56,6 +56,8 @@ class AudioManager {
   // 16 kHz only, matching its external module clock. Callbacks must return
   // promptly; stop() waits for the playback task to finish.
   bool play(const WavSource& source, bool loop);
+  bool playAtOffset(const WavSource& source, size_t startDataOffset, uint32_t startMs, bool loop);
+  uint32_t playedMs() const { return playedMs_.load(); }
 
   // Convenience: play from a memory buffer (e.g. an embedded default sound).
   bool playBuffer(const uint8_t* data, size_t len, bool loop);
@@ -106,6 +108,9 @@ class AudioManager {
   WavInfo wav_;
   bool loop_ = false;
   NextSourceCallback nextSourceCb_;
+  size_t initialDataOffset_ = 0;
+  uint32_t initialPlayMs_ = 0;
+  std::atomic<uint32_t> playedMs_{0};
 
   void* txChan_ = nullptr;  // i2s_chan_handle_t (kept void* to slim the header)
   volatile bool chanEnabled_ = false;

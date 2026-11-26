@@ -39,6 +39,13 @@ class TtsEngine {
     int startPage = 0;
   };
 
+  struct AlignmentEntry {
+    size_t startByte = 0;
+    size_t endByte = 0;
+    uint32_t msStart = 0;
+    size_t dataOffset = 0;
+  };
+
   TtsEngine(const TtsEngine&) = delete;
   TtsEngine& operator=(const TtsEngine&) = delete;
 
@@ -54,6 +61,8 @@ class TtsEngine {
                                        const std::string& chunkText = "");
   static std::string cachePathForChapterChunk(const std::string& bookHash, int spine, int chunkIdx,
                                               const std::string& chunkText);
+  static std::string cachePathForWholeChapterWav(const std::string& bookHash, int spine);
+  static std::string cachePathForWholeChapterMap(const std::string& bookHash, int spine);
   static std::vector<std::string> splitTextChunks(const std::string& text, size_t maxChars = 220);
   static std::vector<ChunkSpan> splitTextSpans(const std::string& text, size_t maxChars = 220);
 
@@ -95,6 +104,9 @@ class TtsEngine {
   bool refillFromChapter(const std::string& bookHash, ChapterInput chapter, size_t startChunkIdx);
   void deferRefillRetry(uint32_t delayMs = 3000);
   void markPlaylistEof();
+  bool takePreCookChapterSpine(int& outSpine);
+  void deferPreCookRetry(uint32_t delayMs = 3000);
+  bool preCookChapterOnServer(const std::string& bookHash, ChapterInput chapter);
 
   void stop();
   void setVolume(uint8_t vol);
@@ -118,7 +130,9 @@ class TtsEngine {
 
   void setStatus(Phase p, const std::string& text);
   bool startAudioFile(const std::string& path);
+  bool startAudioFileAtOffset(const std::string& path, size_t dataOffset, uint32_t startMs);
   void installGaplessCallback();
+  bool parseAlignmentMapFile(const std::string& path, std::vector<AlignmentEntry>& out) const;
   bool launchPrefetch(std::vector<PageJob> jobs, std::string firstPlayPath);
   void stopPrefetchTask();
   static void prefetchTaskEntry(void* arg);
@@ -162,6 +176,34 @@ class TtsEngine {
   bool refillRequested_ = false;
   bool playlistEof_ = false;
   unsigned long nextRefillRetryMs_ = 0;
+
+  // v2 Server-side whole-chapter playback & next-chapter pre-cook state
+  bool wholeChapterMode_ = false;
+  std::atomic<bool> wholeChapterReady_{false};
+  int wholeChapterSpine_ = -1;
+  std::string wholeChapterWavPath_;
+  size_t wholeChapterStartOffset_ = 0;
+  uint32_t wholeChapterStartMs_ = 0;
+  uint32_t wholeChapterDurationMs_ = 0;
+  std::vector<AlignmentEntry> chapterAlignment_;
+  std::vector<size_t> chapterPageEndBytes_;
+  int preCookSpinePending_ = -1;
+  unsigned long nextPreCookRetryMs_ = 0;
+  std::string nextChapterKey_;
+  int nextChapterSpine_ = -1;
+  std::string nextChapterWavPath_;
+  std::string nextChapterMapPath_;
+  uint32_t nextChapterDurationMs_ = 0;
+  std::vector<size_t> nextChapterPageEndBytes_;
+  bool nextChapterDownloaded_ = false;
+  bool nextChapterDownloadRequested_ = false;
+  std::string pendingV2Text_;
+  std::string pendingV2BookId_;
+  int pendingV2Spine_ = -1;
+  size_t pendingV2StartOffset_ = 0;
+  size_t pendingV2StartChunkIdx_ = 0;
+  std::string pendingV2WavPath_;
+  std::string pendingV2MapPath_;
   size_t prebufferStartIdx_ = 0;
   size_t prebufferGoalCount_ = 0;
   size_t prebufferTargetIdx_ = 0;

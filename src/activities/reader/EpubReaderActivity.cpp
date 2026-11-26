@@ -9614,6 +9614,27 @@ void EpubReaderActivity::serviceTts() {
     }
   }
 
+  int preCookSpine = -1;
+  if (!RenderLock::peek() && epub && section && !section->hasActiveBuild() && TTS_SETTINGS.getAutoPrefetchChapter() &&
+      tts.takePreCookChapterSpine(preCookSpine)) {
+    if (preCookSpine >= 0 && preCookSpine < epub->getSpineItemsCount()) {
+      const std::string bookHash = TtsEngine::hashStringHex(epub->getPath());
+      TtsEngine::ChapterInput nextCh;
+      {
+        RenderLock lock(*this);
+        Section nextSec(epub, preCookSpine, renderer);
+        if (nextSec.loadSectionFile(makeSectionBuildParams())) {
+          nextCh = collectChapterInput(nextSec, preCookSpine, 0, bookHash);
+        }
+      }
+      if (!nextCh.text.empty()) {
+        tts.preCookChapterOnServer(bookHash, std::move(nextCh));
+      } else {
+        tts.deferPreCookRetry(3000);
+      }
+    }
+  }
+
   int refillSpine = -1;
   size_t refillChunkIdx = 0;
   if (!RenderLock::peek() && epub && section && !section->hasActiveBuild() &&
