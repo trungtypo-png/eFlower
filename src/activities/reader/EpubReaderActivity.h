@@ -1494,6 +1494,9 @@ class EpubReaderActivity final : public Activity {
   bool ttsActive_ = false;
   bool ttsPendingResume_ = false;
   bool ttsPageTurnPending_ = false;
+  bool hasPendingTtsNav_ = false;
+  int pendingTtsNavSpine_ = -1;
+  int pendingTtsNavPage_ = -1;
   unsigned long volumePopupHideAtMs_ = 0;
   bool volumeDirty_ = false;
   uint32_t lastTtsStatusSeq_ = 0;

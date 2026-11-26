@@ -36,7 +36,7 @@ void TtsQrLoginActivity::onEnter() {
   deviceCode_ = buildDeviceCode();
   const std::string& baseUrl = TTS_SETTINGS.getServerUrl();
   qrUrl_ = (baseUrl.empty() ? std::string("http://161.118.212.31:8765") : baseUrl) + "/link?device=" + deviceCode_;
-  statusText_ = "Đang kết nối Wi-Fi để tạo mã QR...";
+  statusText_ = tr(STR_TTS_QR_CONNECTING);
   stopRequested_ = false;
   linked_ = false;
   needsRedraw_ = false;
@@ -45,7 +45,7 @@ void TtsQrLoginActivity::onEnter() {
   if (xTaskCreatePinnedToCore(workerEntry, "tts_qr", 8192, this, 1, &workerTask_, 0) != pdPASS) {
     workerRunning_ = false;
     workerTask_ = nullptr;
-    statusText_ = "Không khởi tạo được kết nối QR";
+    statusText_ = tr(STR_TTS_QR_INIT_FAIL);
   }
   requestUpdate();
 }
@@ -95,7 +95,7 @@ void TtsQrLoginActivity::runWorker() {
     }
     if (!connected) {
       std::lock_guard<std::mutex> lock(mutex_);
-      statusText_ = "Chưa kết nối được Wi-Fi (quét mã thủ công)";
+      statusText_ = tr(STR_TTS_QR_NO_WIFI);
       needsRedraw_ = true;
       return;
     }
@@ -131,7 +131,7 @@ void TtsQrLoginActivity::runWorker() {
 
   {
     std::lock_guard<std::mutex> lock(mutex_);
-    statusText_ = "Quét QR bằng điện thoại rồi bấm Liên kết";
+    statusText_ = tr(STR_TTS_QR_SCAN_HINT);
   }
   needsRedraw_ = true;
 
@@ -161,7 +161,7 @@ void TtsQrLoginActivity::runWorker() {
           TTS_SETTINGS.saveToFile();
           {
             std::lock_guard<std::mutex> lock(mutex_);
-            statusText_ = "Đã liên kết tài khoản thành công!";
+            statusText_ = tr(STR_TTS_QR_SUCCESS);
           }
           linked_ = true;
           needsRedraw_ = true;
@@ -193,7 +193,7 @@ void TtsQrLoginActivity::render(RenderLock&&) {
   const auto& metrics = UITheme::getInstance().getMetrics();
   renderer.clearScreen();
   GUI.drawHeader(renderer, Rect{0, metrics.topPadding, renderer.getScreenWidth(), metrics.headerHeight},
-                 "Đăng nhập TTS (QR)");
+                 tr(STR_TTS_QR_TITLE));
 
   std::string codeCopy;
   std::string urlCopy;
@@ -212,7 +212,7 @@ void TtsQrLoginActivity::render(RenderLock&&) {
   QrUtils::drawQrCode(renderer, qrRect, urlCopy);
 
   const int textY = qrRect.y + qrRect.height + 24;
-  const std::string codeLine = "Mã thiết bị: " + codeCopy;
+  const std::string codeLine = std::string(tr(STR_TTS_QR_DEVICE_CODE)) + codeCopy;
   renderer.drawCenteredText(UI_12_FONT_ID, textY, codeLine.c_str(), true, EpdFontFamily::BOLD);
   renderer.drawCenteredText(UI_10_FONT_ID, textY + 38, statusCopy.c_str());
 

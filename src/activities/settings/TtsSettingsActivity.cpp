@@ -48,41 +48,41 @@ void TtsSettingsActivity::rebuildRows() {
   };
 
   if (readerQuickMode_) {
-    setRow("Chọn giọng đọc", TTS_SETTINGS.getVoice());
-    setRow("Tốc độ đọc", TTS_SETTINGS.getSpeedString());
-    setRow("Cảm xúc đọc", TTS_SETTINGS.getEmotionLabel());
-    setRow("Tải trước chương", statusMsg_.empty() ? "Tải sẵn chương hiện tại & chương kế" : statusMsg_);
+    setRow(tr(STR_TTS_VOICE), TTS_SETTINGS.getVoice());
+    setRow(tr(STR_TTS_SPEED), TTS_SETTINGS.getSpeedString());
+    setRow(tr(STR_TTS_EMOTION), TTS_SETTINGS.getEmotionLabel());
+    setRow(tr(STR_TTS_PREFETCH_CHAPTER), statusMsg_.empty() ? tr(STR_TTS_PREFETCH_WAIT) : statusMsg_);
     rowCount_ = n;
     return;
   }
 
   if (TTS_SETTINGS.isOpenTier()) {
-    setRow("Login (QR / Mã thiết bị)", "Gói: OPEN (Không giới hạn · bấm đổi)");
+    setRow(tr(STR_TTS_ACCOUNT), tr(STR_TTS_TIER_OPEN_ROW));
   } else {
-    snprintf(buf, sizeof(buf), "Gói: FREE (Open %u/%u ch/ngày · Quét QR)",
+    snprintf(buf, sizeof(buf), tr(STR_TTS_TIER_FREE_ROW),
              static_cast<unsigned>(TTS_SETTINGS.getOpenQuotaUsed()),
              static_cast<unsigned>(TTS_SETTINGS.getOpenQuotaLimit()));
-    setRow("Login (QR / Mã thiết bị)", buf);
+    setRow(tr(STR_TTS_ACCOUNT), buf);
   }
-  setRow("Giọng đọc (QReader)", TTS_SETTINGS.getVoice());
-  setRow("Cảm xúc đọc", TTS_SETTINGS.getEmotionLabel());
-  setRow("Tốc độ đọc", TTS_SETTINGS.getSpeedString() + " (mặc định 1.00x)");
-  setRow("Sắc thái theo cảnh", TTS_SETTINGS.getSceneToneString() + " (mặc định 1.0)");
-  setRow("Độ biến thiên giọng", TTS_SETTINGS.getVoiceVarianceString() + " (mặc định 0.7)");
-  setRow("Báo hết chương", TTS_SETTINGS.getAnnounceChapterEnd() ? "Bật (chuông báo khi sang chương)" : "Tắt");
-  setRow("Tải trước chương", TTS_SETTINGS.getAutoPrefetchChapter() ? "Bật (tải gối đầu 2 chương)" : "Tắt");
-  setRow("Gán nút AI trên cùng thành TTS", TTS_SETTINGS.getAiKeyForTts() ? "Bật" : "Tắt");
-  setRow("Âm thanh & Tai nghe Bluetooth...",
+  setRow(tr(STR_TTS_VOICE), TTS_SETTINGS.getVoice());
+  setRow(tr(STR_TTS_EMOTION), TTS_SETTINGS.getEmotionLabel());
+  setRow(tr(STR_TTS_SPEED), TTS_SETTINGS.getSpeedString());
+  setRow(tr(STR_TTS_SCENE_TONE), TTS_SETTINGS.getSceneToneString());
+  setRow(tr(STR_TTS_VOICE_VARIANCE), TTS_SETTINGS.getVoiceVarianceString());
+  setRow(tr(STR_TTS_CHAPTER_END_CHIME), TTS_SETTINGS.getAnnounceChapterEnd() ? tr(STR_ON) : tr(STR_OFF));
+  setRow(tr(STR_TTS_AUTO_PREFETCH), TTS_SETTINGS.getAutoPrefetchChapter() ? tr(STR_ON) : tr(STR_OFF));
+  setRow(tr(STR_TTS_AI_KEY_BIND), TTS_SETTINGS.getAiKeyForTts() ? tr(STR_ON) : tr(STR_OFF));
+  setRow(tr(STR_TTS_AUDIO_OUTPUT),
          TTS_SETTINGS.getOutputMode() == TtsSettingsStore::OUTPUT_BLUETOOTH
-             ? (TTS_SETTINGS.getBtDeviceName().empty() ? "Bluetooth" : TTS_SETTINGS.getBtDeviceName())
-             : "Loa ngoài");
-  setRow("TTS Server URL (Thủ công)", TTS_SETTINGS.getServerUrl().empty() ? "Chưa nhập" : TTS_SETTINGS.getServerUrl());
-  setRow("API Key (Thủ công)", TTS_SETTINGS.getApiKey().empty() ? "Trống" : "Đã cấu hình");
-  setRow("Test TTS Voice", statusMsg_.empty() ? "Nghe thử giọng đọc mẫu" : statusMsg_);
+             ? (TTS_SETTINGS.getBtDeviceName().empty() ? tr(STR_TTS_BT_SPEAKER) : TTS_SETTINGS.getBtDeviceName())
+             : tr(STR_TTS_SPEAKER));
+  setRow(tr(STR_TTS_SERVER_URL), TTS_SETTINGS.getServerUrl().empty() ? tr(STR_TTS_EMPTY) : TTS_SETTINGS.getServerUrl());
+  setRow(tr(STR_TTS_API_KEY), TTS_SETTINGS.getApiKey().empty() ? tr(STR_TTS_EMPTY) : tr(STR_TTS_CONFIGURED));
+  setRow(tr(STR_TTS_TEST_VOICE), statusMsg_.empty() ? tr(STR_TTS_TEST_HINT) : statusMsg_);
   const unsigned usedMb = static_cast<unsigned>(TtsEngine::getInstance().cacheUsageBytes() / (1024ULL * 1024ULL));
-  snprintf(buf, sizeof(buf), "Đã dùng %u MB / giới hạn %u MB (xóa cache)", usedMb,
+  snprintf(buf, sizeof(buf), tr(STR_TTS_CACHE_USAGE), usedMb,
            static_cast<unsigned>(TTS_SETTINGS.getMaxStorageMb()));
-  setRow("Xóa cache TTS", buf);
+  setRow(tr(STR_TTS_CLEAR_CACHE), buf);
   rowCount_ = n;
 }
 
@@ -138,7 +138,7 @@ void TtsSettingsActivity::activateIndex(const int index) {
         if (onPrefetch_) {
           onPrefetch_();
           watchingStatus_ = true;
-          statusMsg_ = "Đang tải trước chương...";
+          statusMsg_ = tr(STR_TTS_PREFETCH_WAIT);
         }
         break;
       default:
@@ -275,7 +275,7 @@ void TtsSettingsActivity::activateIndex(const int index) {
       return;
     case 12:
       if (TTS_SETTINGS.getServerUrl().empty()) {
-        statusMsg_ = "Chưa nhập Server URL!";
+        statusMsg_ = tr(STR_TTS_ERR_NO_KEY);
       } else {
         auto& tts = TtsEngine::getInstance();
         const bool ok = tts.speakTestText("Xin chào, đây là giọng đọc thử trên Metalio.");
@@ -284,10 +284,8 @@ void TtsSettingsActivity::activateIndex(const int index) {
       }
       break;
     case 13: {
-      const size_t removed = TtsEngine::getInstance().clearCache();
-      char msg[48];
-      snprintf(msg, sizeof(msg), "Đã xóa %u thư mục", static_cast<unsigned>(removed));
-      statusMsg_ = msg;
+      TtsEngine::getInstance().clearCache();
+      statusMsg_ = tr(STR_TTS_CACHE_CLEARED);
       break;
     }
     default:

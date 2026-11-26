@@ -1,5 +1,8 @@
 #include "TtsVoicePickerActivity.h"
 
+#include <I18n.h>
+#include <I18nKeys.h>
+
 #include <cstdio>
 
 #include "tts/TtsSettingsStore.h"
@@ -28,17 +31,19 @@ void TtsVoicePickerActivity::buildScreen(UiScreen& screen) {
     const bool isActive = (activeVoice == kTtsVoiceOptions[i].id);
     rowLabels_[i] = kTtsVoiceOptions[i].label;
     if (!kTtsVoiceOptions[i].isOpenTier) {
-      rowSubtitles_[i] = isActive ? "Đang chọn · Miễn phí" : "Miễn phí · Không giới hạn";
+      rowSubtitles_[i] = isActive ? (std::string(tr(STR_TTS_SELECTED_PREFIX)) + tr(STR_TTS_VOICE_FREE_SUB))
+                                  : tr(STR_TTS_VOICE_FREE_SUB);
     } else if (openTier) {
-      rowSubtitles_[i] = isActive ? "Đang chọn · Gói Open" : "Gói Open · Không giới hạn";
+      rowSubtitles_[i] = isActive ? (std::string(tr(STR_TTS_SELECTED_PREFIX)) + tr(STR_TTS_VOICE_OPEN_SUB))
+                                  : tr(STR_TTS_VOICE_OPEN_SUB);
     } else if (used >= limit) {
-      snprintf(sub, sizeof(sub), "%sOpen · Hết %u/%u ch hôm nay", isActive ? "Đang chọn · " : "",
-               static_cast<unsigned>(used), static_cast<unsigned>(limit));
-      rowSubtitles_[i] = sub;
+      snprintf(sub, sizeof(sub), tr(STR_TTS_VOICE_QUOTA_USED), static_cast<unsigned>(used),
+               static_cast<unsigned>(limit));
+      rowSubtitles_[i] = isActive ? (std::string(tr(STR_TTS_SELECTED_PREFIX)) + sub) : std::string(sub);
     } else {
-      snprintf(sub, sizeof(sub), "%sOpen · Free %u/%u ch/ngày", isActive ? "Đang chọn · " : "",
-               static_cast<unsigned>(used), static_cast<unsigned>(limit));
-      rowSubtitles_[i] = sub;
+      snprintf(sub, sizeof(sub), tr(STR_TTS_VOICE_QUOTA_LEFT), static_cast<unsigned>(used),
+               static_cast<unsigned>(limit));
+      rowSubtitles_[i] = isActive ? (std::string(tr(STR_TTS_SELECTED_PREFIX)) + sub) : std::string(sub);
     }
     auto& item = rowItems_[i];
     item = {};

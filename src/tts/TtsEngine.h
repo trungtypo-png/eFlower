@@ -24,6 +24,20 @@ class TtsEngine {
     std::string bookId;
   };
 
+  struct ChunkSpan {
+    std::string text;
+    size_t startByte = 0;
+    size_t endByte = 0;
+  };
+
+  struct ChapterInput {
+    int spine = 0;
+    std::string bookId;
+    std::string text;
+    std::vector<size_t> pageEndBytes;
+    int startPage = 0;
+  };
+
   TtsEngine(const TtsEngine&) = delete;
   TtsEngine& operator=(const TtsEngine&) = delete;
 
@@ -37,7 +51,10 @@ class TtsEngine {
   static std::string cachePathFor(const std::string& bookHash, int spine, int page);
   static std::string cachePathForChunk(const std::string& bookHash, int spine, int page, int chunk,
                                        const std::string& chunkText = "");
+  static std::string cachePathForChapterChunk(const std::string& bookHash, int spine, int chunkIdx,
+                                              const std::string& chunkText);
   static std::vector<std::string> splitTextChunks(const std::string& text, size_t maxChars = 220);
+  static std::vector<ChunkSpan> splitTextSpans(const std::string& text, size_t maxChars = 220);
 
   // Ensures BH1098G is in the configured mode (Speaker Mode 1 or BT TX Mode 2) and reconnects
   // the saved Bluetooth headphone if needed.
@@ -49,6 +66,11 @@ class TtsEngine {
   // prefetches any missing pages in `jobs` in one Wi-Fi burst, then turns Wi-Fi OFF.
   bool startPlayback(const std::string& bookHash, int currentSpine, std::vector<PageJob> jobs);
 
+  // Chapter-level font-independent playback: chunks the whole chapter text, pre-buffers 2
+  // chunks when uncached, and tracks byte offsets to emit page-turn targets asynchronously.
+  bool startChapterPlayback(const std::string& bookHash, const ChapterInput& currentChapter,
+                            const std::vector<ChapterInput>& upcomingChapters = {});
+
   // Advances playback seamlessly to currentPage without tearing down an active prefetch
   // burst that already has it queued; falls back to startPlayback() otherwise.
   bool advanceToPage(const std::string& bookHash, int currentSpine, int currentPage,
@@ -56,12 +78,18 @@ class TtsEngine {
 
   // Downloads missing pages in `jobs` to SD cache without starting playback.
   bool prefetchOffline(const std::string& bookHash, int currentSpine, std::vector<PageJob> jobs);
+  bool prefetchChaptersOffline(const std::string& bookHash, int currentSpine,
+                               const std::vector<ChapterInput>& chapters);
+  bool appendChapterToPlaylist(const std::string& bookHash, const ChapterInput& chapter);
 
   // Downloads & speaks a short test sentence using current settings.
   bool speakTestText(const std::string& text);
 
   void tick();
   bool takePageFinished();
+  bool takeNavigationTarget(int& outSpine, int& outPage);
+  bool takeChapterCrossed(int& outNewSpine);
+  bool hasMoreInPlaylist() const;
 
   void stop();
   void setVolume(uint8_t vol);
@@ -115,7 +143,22 @@ class TtsEngine {
   size_t activeChunkIdx_ = 0;
   std::string activeBookHash_;
   int activeSpine_ = 0;
+  std::vector<PageJob> playlist_;
+  size_t playlistIdx_ = 0;
+  size_t prebufferTargetIdx_ = 0;
+  std::atomic<bool> waitingForPrebuffer_{false};
+  std::atomic<bool> prebufferReady_{false};
+  std::atomic<bool> waitingForNextChunk_{false};
+  int lastNotifiedSpine_ = -1;
+  int lastNotifiedPage_ = -1;
+  int navTargetSpine_ = -1;
+  int navTargetPage_ = -1;
+  bool hasNavTarget_ = false;
+  int crossedSpine_ = -1;
+  bool hasChapterCrossed_ = false;
   std::vector<PageJob> expandJobsToChunks(const std::string& bookHash, const std::vector<PageJob>& pageJobs) const;
+  std::vector<PageJob> buildChapterChunkJobs(const std::string& bookHash, const ChapterInput& chapter,
+                                             size_t startChunkIdx = 0) const;
   std::vector<std::string> inFlightPaths_;
   std::string statusText_;
   std::string prefetchDoneText_;

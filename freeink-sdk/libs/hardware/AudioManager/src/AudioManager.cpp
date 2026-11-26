@@ -622,7 +622,7 @@ void AudioManager::taskLoopMetalio() {
   // Push enough silence to drain the default six DMA descriptors on normal
   // completion. A stop request skips draining for responsive cancellation.
   memset(slots, 0, sizeof(slots));
-  for (int i = 0; ok && i < 24 && !stopRequested_; ++i) ok = writeAll(slots, sizeof(slots));
+  for (int i = 0; ok && i < 6 && !stopRequested_; ++i) ok = writeAll(slots, sizeof(slots));
   setAmp(false);
   metalio::stopAudio(this, false);
   chanEnabled_ = false;

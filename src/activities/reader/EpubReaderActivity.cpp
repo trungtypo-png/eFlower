@@ -9361,19 +9361,29 @@ bool EpubReaderActivity::handleForcedRefresh(const HalDisplay::RefreshMode mode)
 
 #if FREEINK_CAP_AUDIO
 namespace {
-void collectSectionTtsJobs(Section& sec, const int spine, const int startPage, const int maxPages,
-                           const std::string& bookHash, std::vector<TtsEngine::PageJob>& out) {
+TtsEngine::ChapterInput collectChapterInput(Section& sec, const int spine, const int startPage,
+                                            const std::string& bookId) {
+  TtsEngine::ChapterInput ch;
+  ch.spine = spine;
+  ch.bookId = bookId;
+  ch.startPage = startPage;
   const int saved = sec.currentPage;
-  const int endPage = std::min<int>(sec.pageCount, startPage + maxPages);
-  for (int p = startPage; p < endPage; ++p) {
+  ch.pageEndBytes.resize(sec.pageCount, 0);
+  ch.text.reserve(static_cast<size_t>(sec.pageCount) * 400);
+  for (int p = 0; p < sec.pageCount; ++p) {
     sec.currentPage = p;
     std::unique_ptr<Page> page = sec.loadPageFromSectionFile();
-    if (!page) continue;
-    std::string text = TtsEngine::extractPageText(*page);
-    if (text.empty()) continue;
-    out.push_back(TtsEngine::PageJob{spine, p, std::move(text), TtsEngine::cachePathFor(bookHash, spine, p)});
+    if (page) {
+      std::string pt = TtsEngine::extractPageText(*page);
+      if (!pt.empty()) {
+        if (!ch.text.empty()) ch.text.push_back(' ');
+        ch.text += pt;
+      }
+    }
+    ch.pageEndBytes[p] = ch.text.size();
   }
   sec.currentPage = saved;
+  return ch;
 }
 }  // namespace
 
@@ -9434,119 +9444,70 @@ void EpubReaderActivity::syncTtsToastFromEngine(const bool waitNextFrame) {
 void EpubReaderActivity::startTtsReading() {
   if (!epub || !section || section->hasActiveBuild()) {
     ttsActive_ = false;
-    queueTtsToast("TTS: Đang tải chương...", 1500UL, false, false);
+    queueTtsToast(tr(STR_TTS_PREPARING_WAIT), 1500UL, false, false);
     return;
   }
   TTS_SETTINGS.ensureLoaded();
   const std::string bookHash = TtsEngine::hashStringHex(epub->getPath());
-  std::vector<TtsEngine::PageJob> jobs;
+  TtsEngine::ChapterInput curChapter;
+  std::vector<TtsEngine::ChapterInput> upcoming;
   {
     RenderLock lock(*this);
-    collectSectionTtsJobs(*section, currentSpineIndex, section->currentPage, 60, bookHash, jobs);
+    curChapter = collectChapterInput(*section, currentSpineIndex, section->currentPage, bookHash);
     if (TTS_SETTINGS.getAutoPrefetchChapter() && currentSpineIndex + 1 < epub->getSpineItemsCount()) {
       Section nextSec(epub, currentSpineIndex + 1, renderer);
       if (nextSec.loadSectionFile(makeSectionBuildParams())) {
-        collectSectionTtsJobs(nextSec, currentSpineIndex + 1, 0, 60, bookHash, jobs);
+        upcoming.push_back(collectChapterInput(nextSec, currentSpineIndex + 1, 0, bookHash));
       }
     }
   }
-  if (jobs.empty()) {
+  if (curChapter.text.empty()) {
     ttsActive_ = false;
-    queueTtsToast("TTS: Trang không có chữ", 1500UL, false, false);
+    queueTtsToast(tr(STR_TTS_NO_TEXT_CHAPTER), 1500UL, false, false);
     return;
   }
   ttsPendingResume_ = false;
   ttsPageTurnPending_ = false;
-  ttsActive_ = TtsEngine::getInstance().startPlayback(bookHash, currentSpineIndex, std::move(jobs));
+  hasPendingTtsNav_ = false;
+  ttsActive_ = TtsEngine::getInstance().startChapterPlayback(bookHash, curChapter, upcoming);
 }
 
 void EpubReaderActivity::continueTtsOnCurrentPage() {
-  if (!epub || !section || section->hasActiveBuild()) {
-    ttsActive_ = false;
-    return;
-  }
-  TTS_SETTINGS.ensureLoaded();
-
-  // Skip up to 3 blank/image-only pages so TTS doesn't stall between text pages.
-  std::string curText;
-  for (int skip = 0; skip < 3; ++skip) {
-    {
-      RenderLock lock(*this);
-      std::unique_ptr<Page> curPage = section->loadPageFromSectionFile();
-      curText = curPage ? TtsEngine::extractPageText(*curPage) : std::string();
-    }
-    if (!curText.empty()) break;
-    pageTurn(true);
-    if (!section || section->hasActiveBuild()) {
-      ttsPendingResume_ = true;
-      return;
-    }
-  }
-  if (curText.empty()) {
-    ttsActive_ = false;
-    return;
-  }
-
-  const std::string bookHash = TtsEngine::hashStringHex(epub->getPath());
-  auto& tts = TtsEngine::getInstance();
-
-  // Fast path: page is already cached and prefetch is still running -> zero SD scan or heap churn.
-  if (tts.isPageCached(bookHash, currentSpineIndex, section->currentPage, curText) && tts.isPrefetching()) {
-    ttsPendingResume_ = false;
-    ttsPageTurnPending_ = false;
-    ttsActive_ = tts.advanceToPage(bookHash, currentSpineIndex, section->currentPage, curText, {});
-    return;
-  }
-
-  std::vector<TtsEngine::PageJob> jobs;
-  {
-    RenderLock lock(*this);
-    collectSectionTtsJobs(*section, currentSpineIndex, section->currentPage, 60, bookHash, jobs);
-    if (TTS_SETTINGS.getAutoPrefetchChapter() && currentSpineIndex + 1 < epub->getSpineItemsCount()) {
-      Section nextSec(epub, currentSpineIndex + 1, renderer);
-      if (nextSec.loadSectionFile(makeSectionBuildParams())) {
-        collectSectionTtsJobs(nextSec, currentSpineIndex + 1, 0, 60, bookHash, jobs);
-      }
-    }
-  }
-  if (jobs.empty()) {
-    ttsActive_ = false;
-    return;
-  }
-  ttsPendingResume_ = false;
-  ttsPageTurnPending_ = false;
-  ttsActive_ = tts.advanceToPage(bookHash, currentSpineIndex, section->currentPage, curText, std::move(jobs));
+  startTtsReading();
 }
 
 void EpubReaderActivity::stopTtsReading() {
   ttsActive_ = false;
   ttsPendingResume_ = false;
   ttsPageTurnPending_ = false;
+  hasPendingTtsNav_ = false;
   TtsEngine::getInstance().stop();
 }
 
 void EpubReaderActivity::prefetchTtsChapter() {
   if (!epub || !section || section->hasActiveBuild()) {
-    queueTtsToast("TTS: Đang tải chương...", 1500UL, false, false);
+    queueTtsToast(tr(STR_TTS_PREFETCH_WAIT), 1500UL, false, false);
     return;
   }
   TTS_SETTINGS.ensureLoaded();
   const std::string bookHash = TtsEngine::hashStringHex(epub->getPath());
-  std::vector<TtsEngine::PageJob> jobs;
+  std::vector<TtsEngine::ChapterInput> chapters;
   {
     RenderLock lock(*this);
-    collectSectionTtsJobs(*section, currentSpineIndex, section->currentPage, 60, bookHash, jobs);
+    auto cur = collectChapterInput(*section, currentSpineIndex, 0, bookHash);
+    if (!cur.text.empty()) chapters.push_back(std::move(cur));
     if (TTS_SETTINGS.getAutoPrefetchChapter() && currentSpineIndex + 1 < epub->getSpineItemsCount()) {
       Section nextSec(epub, currentSpineIndex + 1, renderer);
       if (nextSec.loadSectionFile(makeSectionBuildParams())) {
-        collectSectionTtsJobs(nextSec, currentSpineIndex + 1, 0, 60, bookHash, jobs);
+        auto nxt = collectChapterInput(nextSec, currentSpineIndex + 1, 0, bookHash);
+        if (!nxt.text.empty()) chapters.push_back(std::move(nxt));
       }
     }
   }
-  if (!jobs.empty()) {
-    TtsEngine::getInstance().prefetchOffline(bookHash, currentSpineIndex, std::move(jobs));
+  if (!chapters.empty()) {
+    TtsEngine::getInstance().prefetchChaptersOffline(bookHash, currentSpineIndex, chapters);
   } else {
-    queueTtsToast("TTS: Trang không có chữ", 1500UL, false, false);
+    queueTtsToast(tr(STR_TTS_NO_TEXT_CHAPTER), 1500UL, false, false);
   }
 }
 
@@ -9607,6 +9568,44 @@ void EpubReaderActivity::serviceTts() {
   }
   auto& tts = TtsEngine::getInstance();
   tts.tick();
+
+  int navSpine = -1;
+  int navPage = -1;
+  if (tts.takeNavigationTarget(navSpine, navPage)) {
+    pendingTtsNavSpine_ = navSpine;
+    pendingTtsNavPage_ = navPage;
+    hasPendingTtsNav_ = true;
+  }
+  int crossedSpine = -1;
+  if (tts.takeChapterCrossed(crossedSpine)) {
+    // Non-blocking chapter transition; page sync handled below.
+  }
+
+  if (hasPendingTtsNav_ && !RenderLock::peek() && section && !section->hasActiveBuild()) {
+    if (!TTS_SETTINGS.getAutoPageTurn()) {
+      hasPendingTtsNav_ = false;
+    } else if (pendingTtsNavSpine_ == currentSpineIndex) {
+      if (pendingTtsNavPage_ >= 0 && pendingTtsNavPage_ < section->pageCount &&
+          pendingTtsNavPage_ != section->currentPage) {
+        section->currentPage = pendingTtsNavPage_;
+        requestUpdate();
+      }
+      hasPendingTtsNav_ = false;
+    } else if (pendingTtsNavSpine_ > currentSpineIndex) {
+      section->currentPage = section->pageCount > 0 ? section->pageCount - 1 : 0;
+      pageTurn(true);
+      if (currentSpineIndex == pendingTtsNavSpine_ && section && !section->hasActiveBuild()) {
+        if (pendingTtsNavPage_ >= 0 && pendingTtsNavPage_ < section->pageCount) {
+          section->currentPage = pendingTtsNavPage_;
+          requestUpdate();
+        }
+        hasPendingTtsNav_ = false;
+      }
+    } else {
+      hasPendingTtsNav_ = false;
+    }
+  }
+
   if (tts.takePageFinished()) {
     ttsPageTurnPending_ = true;
   }

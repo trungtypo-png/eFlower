@@ -1,6 +1,8 @@
 #pragma once
 
 #include <FreeInkUI.h>
+#include <I18n.h>
+#include <I18nKeys.h>
 
 #include <string>
 
@@ -16,7 +18,7 @@ class TtsVoicePickerActivity final : public UiListActivity {
 
  private:
   int listCount() const override { return static_cast<int>(kTtsVoiceOptionCount); }
-  const char* headerTitle() const override { return "Chọn giọng đọc TTS"; }
+  const char* headerTitle() const override { return tr(STR_TTS_VOICE_LIST); }
   void buildScreen(UiScreen& screen) override;
   void activateIndex(int index) override;
 
