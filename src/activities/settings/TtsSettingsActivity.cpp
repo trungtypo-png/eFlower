@@ -51,7 +51,7 @@ void TtsSettingsActivity::rebuildRows() {
     setRow(tr(STR_TTS_VOICE), TTS_SETTINGS.getVoice());
     setRow(tr(STR_TTS_SPEED), TTS_SETTINGS.getSpeedString());
     setRow(tr(STR_TTS_EMOTION), TTS_SETTINGS.getEmotionLabel());
-    setRow(tr(STR_TTS_PREFETCH_CHAPTER), statusMsg_.empty() ? tr(STR_TTS_PREFETCH_WAIT) : statusMsg_);
+    setRow(tr(STR_TTS_PREFETCH_CHAPTER), statusMsg_.empty() ? tr(STR_TTS_PREFETCH_HINT) : statusMsg_);
     rowCount_ = n;
     return;
   }

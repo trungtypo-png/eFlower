@@ -1076,8 +1076,17 @@ void TtsEngine::runPrefetchTask(std::vector<PageJob> jobs) {
         ++doneCount;
         markReadyIfTarget(job.cachePath);
         if (!active_) {
-          std::lock_guard<std::mutex> lock(mutex_);
-          statusText_ = tr(STR_TTS_PREFETCH_WAIT);
+          char msg[64];
+          snprintf(msg, sizeof(msg), tr(STR_TTS_PREFETCH_PROGRESS), static_cast<unsigned>(doneCount),
+                   static_cast<unsigned>(jobs.size()));
+          {
+            std::lock_guard<std::mutex> lock(mutex_);
+            statusText_ = msg;
+            phase_.store(Phase::Prefetching);
+          }
+          if (doneCount == 1 || doneCount == jobs.size() || (doneCount % 4 == 0)) {
+            statusSeq_.fetch_add(1);
+          }
         }
       } else {
         Storage.remove(tmpPath.c_str());
@@ -1093,7 +1102,7 @@ void TtsEngine::runPrefetchTask(std::vector<PageJob> jobs) {
         waitingForPrebuffer_ = false;
         waitingForNextChunk_ = false;
         active_ = false;
-        setStatus(Phase::Error, tr(STR_TTS_ERR_SERVER));
+        setStatus(Phase::Error, tr(STR_TTS_ERR_QUOTA_403));
         removeInFlight(job.cachePath);
         break;
       }
@@ -1152,7 +1161,9 @@ void TtsEngine::runPrefetchTask(std::vector<PageJob> jobs) {
     }
   }
   if (!stopRequested_ && doneCount > 0) {
-    const std::string msg = tr(STR_TTS_PREFETCH_DONE);
+    char msg[80];
+    snprintf(msg, sizeof(msg), tr(STR_TTS_PREFETCH_DONE_COUNT), static_cast<unsigned>(doneCount),
+             static_cast<unsigned>(jobs.size()));
     {
       std::lock_guard<std::mutex> lock(mutex_);
       prefetchDoneText_ = msg;
