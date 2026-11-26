@@ -9460,7 +9460,8 @@ void EpubReaderActivity::startTtsReading() {
   {
     RenderLock lock(*this);
     curChapter = collectChapterInput(*section, currentSpineIndex, section->currentPage, bookHash);
-    if (TTS_SETTINGS.getAutoPrefetchChapter() && currentSpineIndex + 1 < epub->getSpineItemsCount()) {
+    if (TTS_SETTINGS.getAutoPrefetchChapter() && curChapter.text.size() < 6000 &&
+        currentSpineIndex + 1 < epub->getSpineItemsCount()) {
       Section nextSec(epub, currentSpineIndex + 1, renderer);
       if (nextSec.loadSectionFile(makeSectionBuildParams())) {
         upcoming.push_back(collectChapterInput(nextSec, currentSpineIndex + 1, 0, bookHash));
@@ -9475,7 +9476,7 @@ void EpubReaderActivity::startTtsReading() {
   ttsPendingResume_ = false;
   ttsPageTurnPending_ = false;
   hasPendingTtsNav_ = false;
-  ttsActive_ = TtsEngine::getInstance().startChapterPlayback(bookHash, curChapter, upcoming);
+  ttsActive_ = TtsEngine::getInstance().startChapterPlayback(bookHash, std::move(curChapter), std::move(upcoming));
 }
 
 void EpubReaderActivity::continueTtsOnCurrentPage() {
@@ -9501,8 +9502,9 @@ void EpubReaderActivity::prefetchTtsChapter() {
   {
     RenderLock lock(*this);
     auto cur = collectChapterInput(*section, currentSpineIndex, 0, bookHash);
+    const bool allowNext = cur.text.size() < 6000;
     if (!cur.text.empty()) chapters.push_back(std::move(cur));
-    if (TTS_SETTINGS.getAutoPrefetchChapter() && currentSpineIndex + 1 < epub->getSpineItemsCount()) {
+    if (TTS_SETTINGS.getAutoPrefetchChapter() && allowNext && currentSpineIndex + 1 < epub->getSpineItemsCount()) {
       Section nextSec(epub, currentSpineIndex + 1, renderer);
       if (nextSec.loadSectionFile(makeSectionBuildParams())) {
         auto nxt = collectChapterInput(nextSec, currentSpineIndex + 1, 0, bookHash);
@@ -9511,7 +9513,7 @@ void EpubReaderActivity::prefetchTtsChapter() {
     }
   }
   if (!chapters.empty()) {
-    TtsEngine::getInstance().prefetchChaptersOffline(bookHash, currentSpineIndex, chapters);
+    TtsEngine::getInstance().prefetchChaptersOffline(bookHash, currentSpineIndex, std::move(chapters));
   } else {
     queueTtsToast(tr(STR_TTS_NO_TEXT_CHAPTER), 1500UL, false, false);
   }

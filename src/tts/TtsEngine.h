@@ -66,10 +66,10 @@ class TtsEngine {
   // prefetches any missing pages in `jobs` in one Wi-Fi burst, then turns Wi-Fi OFF.
   bool startPlayback(const std::string& bookHash, int currentSpine, std::vector<PageJob> jobs);
 
-  // Chapter-level font-independent playback: chunks the whole chapter text, pre-buffers 2
-  // chunks when uncached, and tracks byte offsets to emit page-turn targets asynchronously.
-  bool startChapterPlayback(const std::string& bookHash, const ChapterInput& currentChapter,
-                            const std::vector<ChapterInput>& upcomingChapters = {});
+  // Chapter-level font-independent playback: chunks the whole chapter text, pre-buffers
+  // initial chunks when uncached, and tracks byte offsets to emit page-turn targets asynchronously.
+  bool startChapterPlayback(const std::string& bookHash, ChapterInput currentChapter,
+                            std::vector<ChapterInput> upcomingChapters = {});
 
   // Advances playback seamlessly to currentPage without tearing down an active prefetch
   // burst that already has it queued; falls back to startPlayback() otherwise.
@@ -79,7 +79,7 @@ class TtsEngine {
   // Downloads missing pages in `jobs` to SD cache without starting playback.
   bool prefetchOffline(const std::string& bookHash, int currentSpine, std::vector<PageJob> jobs);
   bool prefetchChaptersOffline(const std::string& bookHash, int currentSpine,
-                               const std::vector<ChapterInput>& chapters);
+                               std::vector<ChapterInput> chapters);
   bool appendChapterToPlaylist(const std::string& bookHash, const ChapterInput& chapter);
 
   // Downloads & speaks a short test sentence using current settings.
@@ -143,7 +143,12 @@ class TtsEngine {
   size_t activeChunkIdx_ = 0;
   std::string activeBookHash_;
   int activeSpine_ = 0;
-  std::vector<PageJob> playlist_;
+  struct PlaylistItem {
+    int spine = 0;
+    int page = 0;
+    std::string cachePath;
+  };
+  std::vector<PlaylistItem> playlist_;
   size_t playlistIdx_ = 0;
   size_t prebufferStartIdx_ = 0;
   size_t prebufferGoalCount_ = 0;
