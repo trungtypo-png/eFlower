@@ -197,6 +197,8 @@ class TtsEngine {
   std::vector<size_t> nextChapterPageEndBytes_;
   bool nextChapterDownloaded_ = false;
   bool nextChapterDownloadRequested_ = false;
+  bool pendingWholeHandoff_ = false;
+  std::string pendingWholeMapPath_;
   std::string pendingV2Text_;
   std::string pendingV2BookId_;
   int pendingV2Spine_ = -1;
