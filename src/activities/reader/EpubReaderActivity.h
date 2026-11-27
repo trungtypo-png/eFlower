@@ -1453,7 +1453,7 @@ class EpubReaderActivity final : public Activity {
   // sleep timeout fires mid-book (issue #293). keepAwake(), not preventAutoSleep(): the pages turn
   // every 5-60 s and the loop should still light-sleep between them.
 #if FREEINK_CAP_AUDIO
-  bool keepAwake() override { return automaticPageTurnActive || ttsActive_; }
+  bool keepAwake() override;
 #else
   bool keepAwake() override { return automaticPageTurnActive; }
 #endif

@@ -80,10 +80,6 @@ void HalPowerManager::begin() {
     const HalI2cBus::Lock i2cLock;
     if (BatteryMonitor::configureCharger()) LOG_INF("PWR", "Charger configured");
   }
-#if FREEINK_DEVICE_METALIO_EINK4_PLUS
-  // EPDiy needs this clock rate to supply both LCD line producers.
-  setCpuFrequencyMhz(320);
-#endif
   normalFreq = getCpuFrequencyMhz();
   modeMutex = xSemaphoreCreateMutex();
   assert(modeMutex != nullptr);

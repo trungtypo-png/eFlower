@@ -7750,7 +7750,19 @@ void EpubReaderActivity::refreshLoopHints() {
   loopHintBackgroundBuild_ = backgroundBuildState_ == BackgroundBuildState::Building;
 }
 
+bool EpubReaderActivity::keepAwake() {
+#if FREEINK_CAP_AUDIO
+  auto& tts = TtsEngine::getInstance();
+  if (ttsActive_ || tts.isActive() || tts.isPrefetching()) return true;
+#endif
+  return automaticPageTurnActive;
+}
+
 bool EpubReaderActivity::preventAutoSleep() {
+#if FREEINK_CAP_AUDIO
+  auto& tts = TtsEngine::getInstance();
+  if (ttsActive_ || tts.isActive() || tts.isPrefetching()) return true;
+#endif
   refreshLoopHints();
   return loopHintCurrentBuild_;
 }

@@ -2,6 +2,7 @@
 
 #include <BoardConfig.h>
 #include <Logging.h>
+#include <esp_app_desc.h>
 #include <esp_ota_ops.h>
 #include <esp_rom_crc.h>
 #include <spi_flash_mmap.h>
@@ -14,15 +15,21 @@ uint32_t computeSeqCrc(uint32_t seq) {
 }
 
 const esp_partition_t* idleAppPartition() {
-#if FREEINK_DEVICE_METALIO_EINK4_PLUS && !defined(CROSSPOINT_METALIO_DUAL_OTA)
-  // The other slot may contain the manufacturer's firmware.
-  return nullptr;
-#else
   const esp_partition_t* next = esp_ota_get_next_update_partition(nullptr);
   const esp_partition_t* running = esp_ota_get_running_partition();
   if (next == nullptr || (running != nullptr && next->address == running->address)) return nullptr;
-  return next;
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  if (running != nullptr) {
+    esp_app_desc_t nextDesc = {};
+    esp_app_desc_t runDesc = {};
+    if (esp_ota_get_partition_description(next, &nextDesc) == ESP_OK &&
+        esp_ota_get_partition_description(running, &runDesc) == ESP_OK &&
+        strcmp(nextDesc.project_name, runDesc.project_name) != 0) {
+      return nullptr;
+    }
+  }
 #endif
+  return next;
 }
 
 bool switchTo(const esp_partition_t* dest) {
