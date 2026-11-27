@@ -31,6 +31,7 @@ class ReadingStatsBookListActivity final : public UiListActivity {
   const char* headerTitle() const override;
   void buildScreen(UiScreen& screen) override;
   void activateIndex(int index) override;
+  bool activatesOnFirstTap(int /*index*/) const override { return FREEINK_DEVICE_METALIO_EINK4_PLUS; }
   [[nodiscard]] const char* footerConfirmLabel() const override;
   // The per-tick coverage check: a render can draw a window the rows were not decoded for.
   bool handleCustomInput() override;

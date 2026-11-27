@@ -778,6 +778,9 @@ void applyUiFontScale() {
   renderer.replaceFont(SMALL_FONT_ID, large ? ui12FontFamily : ui10FontFamily);
   renderer.replaceFont(UI_10_FONT_ID, large ? ui14FontFamily : ui12FontFamily);
   renderer.replaceFont(UI_12_FONT_ID, ui14FontFamily);
+  renderer.replaceFont(FIT_SMALL_FONT_ID, large ? ui12FontFamily : ui10FontFamily);
+  renderer.replaceFont(FIT_BODY_FONT_ID, large ? ui14FontFamily : ui12FontFamily);
+  renderer.replaceFont(FIT_TITLE_FONT_ID, ui14FontFamily);
 #elif FREEINK_DEVICE_MURPHY
   // Murphy's three roles are two points smaller than the corresponding roles on other boards.
   // Its Large choice therefore matches other devices' Normal choice across all three slots.
@@ -831,6 +834,10 @@ void setupDisplayAndFonts(bool seamless = false, bool skipSdFontDiscovery = fals
   renderer.insertFont(FIT_SMALL_FONT_ID, murphySmall6FontFamily);
   renderer.insertFont(FIT_BODY_FONT_ID, ui8FontFamily);
   renderer.insertFont(FIT_TITLE_FONT_ID, ui10FontFamily);
+#elif FREEINK_DEVICE_METALIO_EINK4_PLUS
+  renderer.insertFont(FIT_SMALL_FONT_ID, ui10FontFamily);
+  renderer.insertFont(FIT_BODY_FONT_ID, ui12FontFamily);
+  renderer.insertFont(FIT_TITLE_FONT_ID, ui14FontFamily);
 #else
   renderer.insertFont(FIT_SMALL_FONT_ID, smallFontFamily);
   renderer.insertFont(FIT_BODY_FONT_ID, ui10FontFamily);
@@ -1652,7 +1659,11 @@ void setup() {
 
   BootDiag::markPhase(BootPhase::ConfigLoad);
   // First serial output only here to avoid timing inconsistencies for power button press duration verification
+#ifdef EFLOWER_PRODUCT_NAME
+  LOG_DBG("MAIN", "Starting " EFLOWER_PRODUCT_NAME " version " CROSSPOINT_VERSION);
+#else
   LOG_DBG("MAIN", "Starting CrossPoint version " CROSSPOINT_VERSION);
+#endif
   logStartupMemory("before_display_fonts");
 
   // Resolve the single boot-presentation decision. Skipping the splash also

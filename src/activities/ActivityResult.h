@@ -149,7 +149,11 @@ struct ReaderBarsResult {
     Tts,
     TtsVoice,
     TtsSpeed,
-    TtsPrefetch
+    TtsPrefetch,
+    Dictionary,
+    Footnotes,
+    AutoTurn,
+    ReadingStats
   };
   Action action = Action::None;
   // Action::Orientation: the one chosen, a CrossPointSettings::ORIENTATION.

@@ -132,6 +132,8 @@ class FileBrowserActivity final : public UiListActivity {
   void showLibraryTab(LibraryTab tab);
   void composeLibraryTabBar(UiScreen& screen);
   static void tabActionTrampoline(const freeink::ui::ActionEvent& event, void* user);
+  void composeLibraryViewSwitch(UiScreen& screen);
+  void setLibraryView(uint8_t view);
   void loadRows();
   [[nodiscard]] ReturnHint returnHint(std::string selectName) const;
   std::array<int, LIBRARY_TAB_COUNT> tabRows{};

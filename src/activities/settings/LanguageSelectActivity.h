@@ -22,6 +22,11 @@ class LanguageSelectActivity final : public UiListActivity {
   void activateIndex(int index) override;
   const char* headerTitle() const override;
 
-  constexpr static uint8_t totalItems = getLanguageCount();
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  static constexpr uint8_t languageIndices[] = {static_cast<uint8_t>(Language::EN), static_cast<uint8_t>(Language::VI)};
+#else
+  static constexpr auto& languageIndices = SORTED_LANGUAGE_INDICES;
+#endif
+  static constexpr auto totalItems = sizeof(languageIndices) / sizeof(languageIndices[0]);
   freeink::ui::ListItem rowItems[totalItems]{};
 };

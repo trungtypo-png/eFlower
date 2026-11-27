@@ -66,7 +66,7 @@ void SettingsSubmenuActivity::toggleCurrentItem() {
   const auto& setting = menuItems[selectedIndex];
   if (setting.isSeparator) return;
 
-  if (setting.usesSelectorActivity) {
+  if (setting.opensSelector()) {
     auto selector = createSelectorActivity(setting, renderer, mappedInput);
     if (selector) {
       startActivityForResult(std::move(selector), [this](const ActivityResult&) {
@@ -93,9 +93,16 @@ void SettingsSubmenuActivity::render(RenderLock&&) {
 
   GUI.drawHeader(renderer, listHeaderRect(), I18N.get(titleId));
 
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  const Rect header = listHeaderRect();
+  const int contentTop = header.y + header.height;
+  const int contentHeight = renderer.getScreenHeight() - contentTop;
+  drawMenuList(Rect{0, contentTop, renderer.getScreenWidth(), contentHeight});
+#else
   const int contentTop = contentRect.y + metrics.topPadding + metrics.headerHeight + metrics.verticalSpacing;
   const int contentHeight = contentRect.y + contentRect.height - contentTop - metrics.verticalSpacing;
   drawMenuList(Rect{contentRect.x, contentTop, contentRect.width, contentHeight});
+#endif
 
   drawListHints();
 

@@ -92,12 +92,18 @@ class EpubReaderMenuActivity final : public TabbedUiListActivity {
   int listCount() const override { return static_cast<int>(activeMenuItems().size()); }
   void buildScreen(UiScreen& screen) override;
   void activateIndex(int index) override;
+  bool activatesOnFirstTap(int index) const override;
   int tabCount() const override { return visibleTabCount; }
   const char* tabLabel(int slot) const override;
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  int16_t tabBarHeight() const override { return 68; }
+#endif
 #if READER_MENU_TAB_ICONS
   // Taller than the theme's tab bar because this one carries icons, not just a label. Grows
   // with the UI font size so the tab labels keep their clearance at the larger step.
+#if !FREEINK_DEVICE_METALIO_EINK4_PLUS
   int16_t tabBarHeight() const override { return static_cast<int16_t>(54 + UITheme::fontGrowth().body); }
+#endif
   void customizeTabBar(UiScreen& screen, freeink::ui::TabBarProps& props) override;
 #endif
   void onBackFromTabs() override { onBackPressed(); }

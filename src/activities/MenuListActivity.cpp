@@ -4,6 +4,7 @@
 
 #include "MappedInputManager.h"
 #include "components/UITheme.h"
+#include "components/themes/MetalioSettingsStyle.h"
 #include "settings/SettingActionDispatch.h"
 #include "settings/SettingsSubmenuActivity.h"
 
@@ -54,7 +55,7 @@ void MenuListActivity::toggleCurrentItem() {
   //
   // SettingsSubmenuActivity overrides this function and returns before reaching here, so its
   // rows are still handled once, not twice.
-  if (item.usesSelectorActivity) {
+  if (item.opensSelector()) {
     auto selector = createSelectorActivity(item, renderer, mappedInput);
     if (selector) {
       const int index = selectedIndex;
@@ -118,16 +119,39 @@ void MenuListActivity::materializeListWindow() {
     row.actionValue = static_cast<int16_t>(index);
     row.enabled = !item.isSeparator;
     row.isHeader = item.isSeparator;
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+    MetalioSettingsStyle::setActionChevron(row);
+    row.boxCorners = (index == windowFirst || (index > 0 && menuItems[index - 1].isSeparator))
+                         ? fui::CornersTop
+                         : 0;
+    if (index + 1 == menuItems.size() || menuItems[index + 1].isSeparator) {
+      row.boxCorners |= fui::CornersBottom;
+    }
+#endif
   }
 }
 
+bool MenuListActivity::activatesOnFirstTap(const int index) const {
+  return index >= 0 && index < listCount() && menuItems[index].cyclesOnTap();
+}
+
 void MenuListActivity::buildScreen(UiScreen& screen) {
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  MetalioSettingsStyle::drawCanvas(screen.target(), screen.frame().screen(), static_cast<int16_t>(listRect.y));
+  constexpr auto inset = MetalioStyle::sideInset;
+  screen.setContentMarginFromScreen({static_cast<int16_t>(listRect.y + 16), inset, 16, inset});
+#else
   screen.setContentMarginFromScreen(fui::Insets{
       static_cast<int16_t>(listRect.y), static_cast<int16_t>(renderer.getScreenWidth() - (listRect.x + listRect.width)),
       static_cast<int16_t>(renderer.getScreenHeight() - (listRect.y + listRect.height)),
       static_cast<int16_t>(listRect.x)});
+#endif
 
   auto props = listProps(screen);
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  MetalioSettingsStyle::apply(props, screen.theme().bodyText);
+  props.rowInset = 0;
+#endif
   props.count = static_cast<uint16_t>(listCount());
   syncListViewport(screen, props);
   materializeListWindow();

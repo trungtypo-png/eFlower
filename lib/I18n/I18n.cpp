@@ -194,6 +194,9 @@ bool I18n::convertLegacySlot(const char* code, const char* path) {
 }
 
 bool I18n::packPath(const Language lang, char* out, const size_t outSize) {
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  if (lang == Language::VI) return false;
+#endif
   const auto index = static_cast<size_t>(lang);
   if (index == 0 || index >= static_cast<size_t>(Language::_COUNT)) return false;
   char code[8];
@@ -211,6 +214,9 @@ bool I18n::packOnCard(const Language lang) {
 }
 
 void I18n::refreshActiveStrings() {
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  if (_language != Language::VI) _language = Language::EN;
+#endif
   // Drop to English FIRST: _active may point into the mapping that build()
   // below is about to tear down, and a stale pointer here is a crash in every
   // drawn row. The extension's reader lets go of it for the same reason.
@@ -221,6 +227,13 @@ void I18n::refreshActiveStrings() {
   delete _card;
   _card = nullptr;
 
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  if (_language == Language::VI) {
+    _active = {STRINGS_VI_DATA, OFFSETS_VI};
+    _packState = PackState::Active;
+    return;
+  }
+#endif
   char path[48];
   if (!packPath(_language, path, sizeof(path))) return;  // English
   const auto langIndex = static_cast<uint8_t>(_language);

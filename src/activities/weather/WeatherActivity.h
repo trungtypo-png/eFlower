@@ -51,8 +51,12 @@ class WeatherActivity final : public Activity {
 
   // The forecast from `left` to the right edge: the screen passes the button hints' width, the sleep image a margin.
   void drawForecast(int left, int bottomReserve = 0);
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  void renderMetalio();
+  void drawMetalioForecast(int top, int bottom);
+#endif
   int drawCurrentConditions(int left, int right, int top = 12);
-  int drawPlaceAndDate(int left, int right, int placeFontId);
+  int drawPlaceAndDate(int left, int right, int placeFontId, int top = 6, bool leftAligned = false);
   int drawDays(int left, int right, int top);
   void drawDetails(int x, int y, int w, int h);
   void drawHourlyGraph(int x, int y, int w, int h);

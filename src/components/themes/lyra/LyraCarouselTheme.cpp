@@ -155,30 +155,6 @@ CenterTextLayout layoutCenterText(const GfxRenderer& renderer, const int coverBo
 
 int lastCarouselSelectorIndex = -1;
 
-const uint8_t* iconBitmapFor(UIIcon icon) {
-  switch (icon) {
-    case UIIcon::Folder:
-      return FolderIcon;
-    case UIIcon::Recent:
-      return RecentIcon;
-    case UIIcon::Stats:
-      return StatsIcon;
-    case UIIcon::Ellipsis:
-      return EllipsisIcon;
-    case UIIcon::Transfer:
-      return TransferIcon;
-    case UIIcon::Settings:
-      return Settings2Icon;
-    case UIIcon::Book:
-      return BookIcon;
-    case UIIcon::Library:
-      return LibraryIcon;
-    case UIIcon::Weather:
-      return Weather32Icon;
-    default:
-      return nullptr;
-  }
-}
 // ---------------------------------------------------------------------------
 // Static frame cache — survives HomeActivity re-creation so that returning to
 // home after settings doesn't re-read covers from SD.
@@ -600,7 +576,8 @@ void LyraCarouselTheme::drawRecentBookCover(GfxRenderer& renderer, Rect rect,
         renderer.fillRoundedRect(x, y + maxH / 3, maxW, 2 * maxH / 3, kCornerRadius, /*roundTopLeft=*/false,
                                  /*roundTopRight=*/false, /*roundBottomLeft=*/roundLeft,
                                  /*roundBottomRight=*/roundRight, Color::Black);
-        renderer.drawIcon(CoverIcon, x + maxW / 2 - 16, y + 8, 32, 32);
+        const auto* coverIcon = FREEINK_DEVICE_METALIO_EINK4_PLUS ? iconForName(UIIcon::Book, 32) : CoverIcon;
+        renderer.drawIcon(coverIcon, x + maxW / 2 - 16, y + 8, 32, 32);
         // Name the book inside the tile. The centre tile also carries author/title underneath, but
         // the two SIDE tiles have no label at all — without this a coverless book is unidentifiable
         // until it is scrolled into the centre. Drawn in the white upper third, under the icon.
@@ -771,7 +748,7 @@ void LyraCarouselTheme::drawButtonMenu(GfxRenderer& renderer, Rect rect, int but
     } else {
       renderer.drawRoundedRect(x, y, tileW, kTouchMenuTileHeight, 1, 8, true);
     }
-    if (const auto* bitmap = rowIcon ? iconBitmapFor(rowIcon(i)) : nullptr) {
+    if (const auto* bitmap = rowIcon ? iconForName(rowIcon(i), kMenuIconSize) : nullptr) {
       if (selected) {
         renderer.drawIconInverted(bitmap, iconX, iconY, kMenuIconSize, kMenuIconSize);
       } else {
@@ -836,7 +813,7 @@ void LyraCarouselTheme::drawButtonMenu(GfxRenderer& renderer, Rect rect, int but
     }
 
     if (rowIcon != nullptr) {
-      const uint8_t* bmp = iconBitmapFor(rowIcon(i));
+      const uint8_t* bmp = iconForName(rowIcon(i), kMenuIconSize);
       if (bmp != nullptr) {
         if (selected)
           renderer.drawIconInverted(bmp, iconX, iconY, kMenuIconSize, kMenuIconSize);

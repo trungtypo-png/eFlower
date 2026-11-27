@@ -588,8 +588,14 @@ void cmdActivity(const std::string_view arg) {
       break;
     case 5: {
       // LibraryTab's order.
-      static constexpr const char* kTabs[] = {"BOOKS", "RECENT", "NEW", "AUTHORS"};
-      const int tab = rest.empty() ? 0 : indexOf(rest, kTabs, 4);
+      static constexpr const char* kTabs[] = {
+          "BOOKS", "RECENT", "NEW", "AUTHORS",
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+          "ALL",
+#endif
+      };
+      static_assert(sizeof(kTabs) / sizeof(kTabs[0]) == LIBRARY_TAB_COUNT);
+      const int tab = rest.empty() ? 0 : indexOf(rest, kTabs, LIBRARY_TAB_COUNT);
       if (tab < 0) {
         reply("ACT_ERROR:unknown library tab ", rest);
         return;

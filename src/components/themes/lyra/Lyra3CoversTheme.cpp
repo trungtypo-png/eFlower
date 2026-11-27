@@ -154,7 +154,8 @@ void Lyra3CoversTheme::drawRecentBookCover(GfxRenderer& renderer, Rect rect, con
             renderer.fillRect(tileX + hPaddingInSelection + coverBoxInset,
                               tileY + hPaddingInSelection + (coverHeight / 3), coverBoxWidth, 2 * coverHeight / 3,
                               true);
-            renderer.drawIcon(CoverIcon, tileX + hPaddingInSelection + coverBoxInset + (coverBoxWidth - 32) / 2,
+            const auto* coverIcon = FREEINK_DEVICE_METALIO_EINK4_PLUS ? iconForName(UIIcon::Book, 32) : CoverIcon;
+            renderer.drawIcon(coverIcon, tileX + hPaddingInSelection + coverBoxInset + (coverBoxWidth - 32) / 2,
                               tileY + hPaddingInSelection + 24, 32, 32);
           }
         }

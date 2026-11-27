@@ -24,6 +24,13 @@
 #include "activities/NetworkMemoryTrim.h"
 #include "activities/network/WifiSelectionActivity.h"
 #include "components/UITheme.h"
+#include "components/themes/MetalioStyle.h"
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+#include <FreeInkUIGfxRenderer.h>
+
+#include "components/icons/metalioNav.h"
+#include "components/themes/MetalioDashboard.h"
+#endif
 #include "components/themes/PanelMetrics.h"
 #include "components/themes/TapTargets.h"
 #include "fontIds.h"
@@ -34,9 +41,15 @@ namespace {
 // upscaled; the rest are the UI faces bound for fixed layouts (UiFontScale.h), since every box here is sized in
 // constants and would overflow with the UI font size setting.
 constexpr int VALUE_FONT_ID = NOTOSANS_18_FONT_ID;
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+constexpr int LABEL_FONT_ID = FIT_SMALL_FONT_ID;
+constexpr int HEADING_FONT_ID = FIT_BODY_FONT_ID;
+constexpr int FOOTNOTE_FONT_ID = FIT_SMALL_FONT_ID;
+#else
 constexpr int LABEL_FONT_ID = FIT_BODY_FONT_ID;
 constexpr int HEADING_FONT_ID = FIT_TITLE_FONT_ID;
 constexpr int FOOTNOTE_FONT_ID = FIT_SMALL_FONT_ID;
+#endif
 
 // U+00B0, in every face above. Split from a following letter: "\xB0C" would be one hex escape.
 constexpr char DEGREE[] = "\xC2\xB0";
@@ -72,7 +85,33 @@ constexpr StrId MONTH_NAME_IDS[] = {
     StrId::STR_WEATHER_MONTH_JUL, StrId::STR_WEATHER_MONTH_AUG, StrId::STR_WEATHER_MONTH_SEP,
     StrId::STR_WEATHER_MONTH_OCT, StrId::STR_WEATHER_MONTH_NOV, StrId::STR_WEATHER_MONTH_DEC};
 
-void drawWeatherIcon(const GfxRenderer& renderer, const uint8_t* icon, const int x, const int y, const int scale) {
+void drawWeatherIcon(const GfxRenderer& renderer, const WeatherIconType type, const int x, const int y,
+                     const int scale) {
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  namespace fui = freeink::ui;
+  namespace icons = MetalioNavIcons;
+  fui::GfxRendererTarget target(renderer);
+  if (scale >= 2) {
+    constexpr fui::BitmapRef heroGlyphs[] = {
+        icons::weatherHeroSun,   icons::weatherHeroMoon,       icons::weatherHeroPartlyDay,
+        icons::weatherHeroPartlyNight, icons::weatherHeroCloud, icons::weatherHeroFog,
+        icons::weatherHeroDrizzle, icons::weatherHeroRain,     icons::weatherHeroSnow,
+        icons::weatherHeroRain,  icons::weatherHeroThunder,    icons::weatherHeroUnknown,
+    };
+    const int16_t size = MetalioNavIcons::iconSizeHero;
+    target.bitmap({static_cast<int16_t>(x), static_cast<int16_t>(y), size, size},
+                  heroGlyphs[static_cast<size_t>(type)], fui::BitmapMode::Center);
+  } else {
+    constexpr fui::BitmapRef glyphs[] = {
+        icons::sun, icons::moon, icons::weather, icons::partlyNight, icons::cloud, icons::fog,
+        icons::drizzle, icons::rain, icons::snow, icons::rain, icons::thunder, icons::unknown,
+    };
+    const int16_t size = MetalioNavIcons::iconSize;
+    target.bitmap({static_cast<int16_t>(x), static_cast<int16_t>(y), size, size},
+                  glyphs[static_cast<size_t>(type)], fui::BitmapMode::Center);
+  }
+#else
+  const uint8_t* icon = getWeatherIconLarge(type);
   constexpr int ROW_BYTES = WEATHER_ICON_SIZE / 8;
   for (int srcY = 0; srcY < WEATHER_ICON_SIZE; srcY++) {
     for (int srcX = 0; srcX < WEATHER_ICON_SIZE; srcX++) {
@@ -85,6 +124,7 @@ void drawWeatherIcon(const GfxRenderer& renderer, const uint8_t* icon, const int
       }
     }
   }
+#endif
 }
 
 // The forecast's times are the location's, as the API reports them (timezone=auto), not the device's.
@@ -452,8 +492,10 @@ void WeatherActivity::loop() {
 void WeatherActivity::render(RenderLock&&) {
   renderer.clearScreen();
 
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  renderMetalio();
+#else
   const auto pageHeight = renderer.getScreenHeight();
-
   if (state == State::LOCATION_REQUIRED) {
     renderer.drawCenteredText(FIT_TITLE_FONT_ID, pageHeight / 2 - 54, tr(STR_WEATHER), true, EpdFontFamily::BOLD);
     renderer.drawCenteredText(FIT_BODY_FONT_ID, pageHeight / 2 - 12, tr(STR_WEATHER_NO_LOCATION));
@@ -494,72 +536,13 @@ void WeatherActivity::render(RenderLock&&) {
   if (state == State::ERROR) {
     renderer.drawCenteredText(FIT_TITLE_FONT_ID, pageHeight / 2 - 20, tr(STR_ERROR_MSG));
     renderer.drawCenteredText(FIT_BODY_FONT_ID, pageHeight / 2 + 10, errorMessage.c_str());
-#if FREEINK_DEVICE_METALIO_EINK4_PLUS
-    if (mappedInput.hasTouch() && mappedInput.touchEventsEnabled()) {
-      constexpr int kBtnH = 72;
-      constexpr int kGap = 16;
-      const int totalW = renderer.getScreenWidth() - 48;
-      const int btnW = (totalW - kGap * 2) / 3;
-      const int btnY = pageHeight - kBtnH - 20;
-      const int textH = renderer.getLineHeight(FIT_BODY_FONT_ID);
-      const struct {
-        const char* label;
-        LocationAction action;
-      } buttons[3] = {
-          {tr(STR_BACK), GoBack},
-          {tr(STR_WEATHER_SETTINGS_SHORT), OpenSettings},
-          {tr(STR_WEATHER_REFRESH), RefreshWeather},
-      };
-      TapTargets::Recorder::Builder targets;
-      for (int i = 0; i < 3; ++i) {
-        const int bx = 24 + i * (btnW + kGap);
-        renderer.drawRoundedRect(bx, btnY, btnW, kBtnH, 2, 10, true);
-        const auto txt = renderer.truncatedText(FIT_BODY_FONT_ID, buttons[i].label, btnW - 12);
-        const int tw = renderer.getTextWidth(FIT_BODY_FONT_ID, txt.c_str());
-        renderer.drawText(FIT_BODY_FONT_ID, bx + (btnW - tw) / 2, btnY + (kBtnH - textH) / 2, txt.c_str());
-        targets.add(bx, btnY, btnW, kBtnH, buttons[i].action);
-      }
-      TapTargets::screenActions().record(targets);
-    }
-#else
     const auto labels =
         mappedInput.mapLabels(tr(STR_BACK), tr(STR_WEATHER_SETTINGS_SHORT), tr(STR_WEATHER_REFRESH), "");
     GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
-#endif
     renderer.displayBuffer();
     return;
   }
 
-#if FREEINK_DEVICE_METALIO_EINK4_PLUS
-  const bool touchBar = mappedInput.hasTouch() && mappedInput.touchEventsEnabled();
-  drawForecast(24, touchBar ? 104 : 0);
-  if (touchBar) {
-    constexpr int kBtnH = 72;
-    constexpr int kGap = 16;
-    const int totalW = renderer.getScreenWidth() - 48;
-    const int btnW = (totalW - kGap * 2) / 3;
-    const int btnY = pageHeight - kBtnH - 20;
-    const int textH = renderer.getLineHeight(FIT_BODY_FONT_ID);
-    const struct {
-      const char* label;
-      LocationAction action;
-    } buttons[3] = {
-        {tr(STR_BACK), GoBack},
-        {tr(STR_WEATHER_SETTINGS_SHORT), OpenSettings},
-        {tr(STR_WEATHER_REFRESH), RefreshWeather},
-    };
-    TapTargets::Recorder::Builder targets;
-    for (int i = 0; i < 3; ++i) {
-      const int bx = 24 + i * (btnW + kGap);
-      renderer.drawRoundedRect(bx, btnY, btnW, kBtnH, 2, 10, true);
-      const auto txt = renderer.truncatedText(FIT_BODY_FONT_ID, buttons[i].label, btnW - 12);
-      const int tw = renderer.getTextWidth(FIT_BODY_FONT_ID, txt.c_str());
-      renderer.drawText(FIT_BODY_FONT_ID, bx + (btnW - tw) / 2, btnY + (kBtnH - textH) / 2, txt.c_str());
-      targets.add(bx, btnY, btnW, kBtnH, buttons[i].action);
-    }
-    TapTargets::screenActions().record(targets);
-  }
-#else
   // In LandscapeClockwise the physical bottom buttons, and so their hints, are at the logical left edge.
   drawForecast(UITheme::getInstance().getMetrics().buttonHintsHeight + EDGE);
 
@@ -574,6 +557,274 @@ void WeatherActivity::render(RenderLock&&) {
     renderer.displayBuffer();
   }
 }
+
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+void WeatherActivity::renderMetalio() {
+  constexpr int inset = MetalioStyle::sideInset;
+  constexpr int gap = 16;
+  const int width = renderer.getScreenWidth() - 2 * inset;
+  const int pageHeight = renderer.getScreenHeight();
+  const int top = MetalioDashboard::header(renderer, tr(STR_WEATHER));
+  const bool loading = state == State::LOADING_CACHE || state == State::CHECK_WIFI || state == State::WIFI_SELECTION ||
+                       (state == State::FETCHING && (!showRefreshPopup || !weatherData.valid));
+  const bool location = state == State::LOCATION_REQUIRED;
+  const bool error = state == State::ERROR;
+  const bool touch = mappedInput.hasTouch() && mappedInput.touchEventsEnabled();
+  const int footerY = pageHeight - 80;
+
+  if (location || loading || error) {
+    const Rect box{inset, top, width, error ? 144 : 104};
+    MetalioDashboard::card(renderer, box);
+    const auto label = renderer.truncatedText(FIT_TITLE_FONT_ID,
+        error ? tr(STR_ERROR_MSG) : (location ? tr(STR_WEATHER_NO_LOCATION) : tr(STR_LOADING)), width - 48,
+        EpdFontFamily::BOLD);
+    renderer.drawText(FIT_TITLE_FONT_ID, box.x + 24, box.y + 24, label.c_str(), true, EpdFontFamily::BOLD);
+    if (error) {
+      const auto detail = renderer.truncatedText(FIT_BODY_FONT_ID, errorMessage.c_str(), width - 48);
+      renderer.drawText(FIT_BODY_FONT_ID, box.x + 24, box.y + 78, detail.c_str());
+    }
+  } else {
+    drawMetalioForecast(top, footerY - gap);
+  }
+
+  const char* settingsLabel = loading ? "" : tr(STR_WEATHER_SETTINGS_SHORT);
+  const char* refreshLabel = loading || location ? "" : tr(STR_WEATHER_REFRESH);
+  TapTargets::Recorder::Builder targets;
+  if (touch && !loading) {
+    const char* labels[] = {tr(STR_BACK), settingsLabel, refreshLabel};
+    constexpr LocationAction actions[] = {GoBack, OpenSettings, RefreshWeather};
+    const freeink::ui::BitmapRef* icons[] = {&MetalioNavIcons::backSm, &MetalioNavIcons::settingsSm,
+                                            &MetalioNavIcons::refreshSm};
+    const int count = location ? 2 : 3;
+    const int cellWidth = (width - gap * (count - 1)) / count;
+    for (int i = 0; i < count; ++i) {
+      const int x = inset + i * (cellWidth + gap);
+      const Rect box{x, footerY, i + 1 == count ? inset + width - x : cellWidth, 56};
+      MetalioDashboard::action(renderer, box, labels[i], (location && i == 1) || (error && i == 2) || (!location && !error && i == 2), icons[i]);
+      targets.add(box.x, box.y, box.width, box.height, actions[i]);
+    }
+  } else {
+    const auto labels = mappedInput.mapLabels(tr(STR_BACK), settingsLabel, refreshLabel, "");
+    GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
+  }
+  TapTargets::screenActions().record(targets);
+}
+
+void WeatherActivity::drawMetalioForecast(const int top, const int bottom) {
+  constexpr int inset = MetalioStyle::sideInset;
+  const int width = renderer.getScreenWidth() - 2 * inset;
+  const int left = inset;
+  const int right = inset + width;
+  int y = top;
+
+  // 1. Open Editorial Hero Band (Location + Date + Scaled Temp + 64x64 Lucide Icon)
+  const int dateBottom = drawPlaceAndDate(left, right - 84, FIT_TITLE_FONT_ID, y, true);
+
+  const auto& cur = weatherData.current;
+  char temp[16];
+  snprintf(temp, sizeof(temp), "%ld", lroundf(cur.temperature));
+  constexpr float kHeroScale = 2.6f;
+  const int digitsH = static_cast<int>(inkAbove(renderer, VALUE_FONT_ID, temp, EpdFontFamily::BOLD) * kHeroScale);
+  const int digitsTop = dateBottom + 12;
+  const int baseline = digitsTop + digitsH;
+  renderer.drawTextScaled(VALUE_FONT_ID, left, baseline - renderer.getFontAscenderSizeScaled(VALUE_FONT_ID, kHeroScale),
+                          temp, true, EpdFontFamily::BOLD, kHeroScale);
+
+  const char* unit = tempUnitLabel();
+  const int unitX = left + renderer.getTextWidthScaled(VALUE_FONT_ID, temp, EpdFontFamily::BOLD, kHeroScale) + 6;
+  renderer.drawText(FIT_TITLE_FONT_ID, unitX,
+                    digitsTop - renderer.getFontAscenderSize(FIT_TITLE_FONT_ID) +
+                        inkAbove(renderer, FIT_TITLE_FONT_ID, unit, EpdFontFamily::BOLD),
+                    unit, true, EpdFontFamily::BOLD);
+
+  char summary[72];
+  if (!weatherData.daily.empty()) {
+    snprintf(summary, sizeof(summary), "%s %ld%s  ·  %ld%s / %ld%s", tr(STR_WEATHER_FEELS_LIKE),
+             lroundf(cur.apparentTemperature), DEGREE, lroundf(weatherData.daily[0].tempMax), DEGREE,
+             lroundf(weatherData.daily[0].tempMin), DEGREE);
+  } else {
+    snprintf(summary, sizeof(summary), "%s %ld%s", tr(STR_WEATHER_FEELS_LIKE), lroundf(cur.apparentTemperature), DEGREE);
+  }
+  std::string upd;
+  int updW = 0;
+  if (weatherData.fetchedAt > 0) {
+    char tbuf[16];
+    formatClockTime(tbuf, sizeof(tbuf), weatherData.fetchedAt, weatherData.utcOffsetSeconds);
+    upd = std::string(tr(STR_WEATHER_UPDATED)) + " " + tbuf;
+    updW = renderer.getTextWidth(FIT_SMALL_FONT_ID, upd.c_str());
+  }
+  const int summaryY = baseline + 12;
+  const int summaryH = renderer.getLineHeight(FIT_SMALL_FONT_ID);
+  const int maxSummaryW = width - (updW > 0 ? updW + 16 : 0);
+  renderer.drawText(FIT_SMALL_FONT_ID, left, summaryY,
+                    renderer.truncatedText(FIT_SMALL_FONT_ID, summary, maxSummaryW).c_str());
+
+  const int iconSize = MetalioNavIcons::iconSizeHero;
+  const int iconX = right - iconSize - 4;
+  const int iconY = digitsTop + std::max(0, (digitsH - iconSize) / 2);
+  drawWeatherIcon(renderer, getWeatherIconType(cur.weatherCode, cur.isDay), iconX, iconY, 2);
+
+  if (!upd.empty()) {
+    renderer.drawText(FIT_SMALL_FONT_ID, right - updW, summaryY, upd.c_str());
+  }
+
+  y = std::max(summaryY + summaryH, iconY + iconSize) + 14;
+  renderer.fillRectDither(left, y, width, 1, Color::DarkGray);
+  y += 14;
+
+  // 2. Open 5-Day Forecast Strip (Today highlighted with a Solid Black pill)
+  if (!weatherData.daily.empty()) {
+    const int eyebrowH = renderer.getLineHeight(FIT_SMALL_FONT_ID);
+    MetalioDashboard::drawEditorialTitle(renderer, left, y, tr(STR_EFLOWER_WEATHER_DAYS), width, FIT_SMALL_FONT_ID,
+                                         SERIF_14_FONT_ID);
+
+    const int daysTop = y + eyebrowH + 10;
+    const int count = std::min<int>(5, static_cast<int>(weatherData.daily.size()));
+    const int colW = width / count;
+    const int firstWeekday = localTime(weatherData.daily[0].date, weatherData.utcOffsetSeconds).tm_wday;
+    const int pillH = std::max(30, eyebrowH + 4);
+    constexpr int kDayIconSize = MetalioNavIcons::iconSize;
+    const int iconTop = daysTop + pillH + 10;
+    const int tempsTop = iconTop + kDayIconSize + 10;
+    const int tempsH = renderer.getLineHeight(FIT_SMALL_FONT_ID);
+
+    for (int i = 0; i < count; ++i) {
+      const auto& day = weatherData.daily[i];
+      const int cx = left + i * colW + colW / 2;
+      const char* name = I18N.get(DAY_NAME_IDS[(firstWeekday + i) % 7]);
+      const int nw = renderer.getTextWidth(FIT_SMALL_FONT_ID, name, EpdFontFamily::BOLD);
+      const int ny = daysTop + (pillH - eyebrowH) / 2;
+      if (i == 0) {
+        const int pw = std::max(54, nw + 22);
+        renderer.fillRoundedRect(cx - pw / 2, daysTop, pw, pillH, MetalioStyle::radiusSm, Color::Black);
+        renderer.drawText(FIT_SMALL_FONT_ID, cx - nw / 2, ny, name, false, EpdFontFamily::BOLD);
+      } else {
+        renderer.drawText(FIT_SMALL_FONT_ID, cx - nw / 2, ny, name, true, EpdFontFamily::BOLD);
+      }
+
+      drawWeatherIcon(renderer, getWeatherIconType(day.weatherCode, true), cx - kDayIconSize / 2, iconTop, 1);
+
+      char hiBuf[12], loBuf[12];
+      snprintf(hiBuf, sizeof(hiBuf), "%ld%s", lroundf(day.tempMax), DEGREE);
+      snprintf(loBuf, sizeof(loBuf), " / %ld%s", lroundf(day.tempMin), DEGREE);
+      const int hiW = renderer.getTextWidth(FIT_SMALL_FONT_ID, hiBuf, EpdFontFamily::BOLD);
+      const int loW = renderer.getTextWidth(FIT_SMALL_FONT_ID, loBuf);
+      const int tx = cx - (hiW + loW) / 2;
+      renderer.drawText(FIT_SMALL_FONT_ID, tx, tempsTop, hiBuf, true, EpdFontFamily::BOLD);
+      renderer.drawText(FIT_SMALL_FONT_ID, tx + hiW, tempsTop, loBuf, true);
+    }
+
+    y = tempsTop + tempsH + 14;
+    renderer.fillRectDither(left, y, width, 1, Color::DarkGray);
+    y += 16;
+  }
+
+  // 3. Single Centerpiece Card: 24-Hour Temperature & Rain Graph
+  constexpr int conditionsBlockH = 236;
+  const int availForChart = bottom - y - conditionsBlockH - 20;
+  if (weatherData.hourly.size() > 1 && availForChart >= 180) {
+    const int chartHeight = std::clamp(availForChart, 180, 300);
+    const Rect cardRect{left, y, width, chartHeight};
+    MetalioDashboard::card(renderer, cardRect);
+
+    constexpr int cPad = 20;
+    const int headH = renderer.getLineHeight(HEADING_FONT_ID);
+    MetalioDashboard::drawEditorialTitle(renderer, left + cPad, y + 16, tr(STR_EFLOWER_WEATHER_HOURLY),
+                                         width - cPad * 2 - 120, HEADING_FONT_ID, SERIF_16_FONT_ID);
+
+    const int hCount = std::min(static_cast<int>(weatherData.hourly.size()), GRAPH_HOURS);
+    float loT = weatherData.hourly[0].temperature;
+    float hiT = loT;
+    for (int i = 1; i < hCount; ++i) {
+      loT = std::min(loT, weatherData.hourly[i].temperature);
+      hiT = std::max(hiT, weatherData.hourly[i].temperature);
+    }
+    char rangeBuf[32];
+    snprintf(rangeBuf, sizeof(rangeBuf), "%ld%s – %ld%s", lroundf(loT), DEGREE, lroundf(hiT), DEGREE);
+    const int rw = renderer.getTextWidth(FIT_SMALL_FONT_ID, rangeBuf);
+    renderer.drawText(FIT_SMALL_FONT_ID, right - cPad - rw,
+                      y + 16 + (headH - renderer.getLineHeight(FIT_SMALL_FONT_ID)) / 2, rangeBuf);
+
+    const int graphTop = y + 16 + headH + 8;
+    drawHourlyGraph(left + cPad, graphTop, width - cPad * 2, y + chartHeight - graphTop - 14);
+    y += chartHeight + 18;
+  }
+
+  // 4. Open 3x2 Architectural Conditions Matrix (strictly unified Inter 10pt/14pt)
+  const int condTitleH = renderer.getLineHeight(FIT_SMALL_FONT_ID);
+  MetalioDashboard::drawEditorialTitle(renderer, left, y, tr(STR_EFLOWER_WEATHER_DETAILS), width, FIT_SMALL_FONT_ID,
+                                       SERIF_14_FONT_ID);
+  const int gridTop = y + condTitleH + 14;
+  const int gridH = std::max(140, bottom - gridTop);
+  const int rowH = gridH / 2;
+  const int colW = width / 3;
+
+  struct CondCell {
+    StrId label;
+    char value[16];
+    char unit[24];
+  } cells[6]{};
+  auto setCell = [&](int idx, StrId lbl, const char* val, const char* u) {
+    cells[idx].label = lbl;
+    snprintf(cells[idx].value, sizeof(cells[idx].value), "%s", val);
+    snprintf(cells[idx].unit, sizeof(cells[idx].unit), "%s", u);
+  };
+  char vbuf[16], ubuf[24];
+  if (!weatherData.daily.empty()) {
+    formatClockTime(vbuf, sizeof(vbuf), weatherData.daily[0].sunrise, weatherData.utcOffsetSeconds);
+    setCell(0, StrId::STR_WEATHER_SUNRISE, vbuf, "");
+    formatClockTime(vbuf, sizeof(vbuf), weatherData.daily[0].sunset, weatherData.utcOffsetSeconds);
+    setCell(1, StrId::STR_WEATHER_SUNSET, vbuf, "");
+  } else {
+    setCell(0, StrId::STR_WEATHER_SUNRISE, "--", "");
+    setCell(1, StrId::STR_WEATHER_SUNSET, "--", "");
+  }
+  snprintf(vbuf, sizeof(vbuf), "%d", cur.humidity);
+  setCell(2, StrId::STR_WEATHER_HUMIDITY, vbuf, "%");
+  snprintf(vbuf, sizeof(vbuf), "%ld", lroundf(cur.windSpeed));
+  snprintf(ubuf, sizeof(ubuf), "%s %s", windUnitLabel(), getWindDirectionText(cur.windDirection));
+  setCell(3, StrId::STR_WEATHER_WIND, vbuf, ubuf);
+  snprintf(vbuf, sizeof(vbuf), "%ld", lroundf(cur.uvIndex));
+  setCell(4, StrId::STR_WEATHER_UV_INDEX, vbuf, "");
+  if (!weatherData.daily.empty()) {
+    snprintf(vbuf, sizeof(vbuf), "%.1f", weatherData.daily[0].precipSum);
+    setCell(5, StrId::STR_WEATHER_PRECIP, vbuf, precipUnitLabel());
+  } else {
+    setCell(5, StrId::STR_WEATHER_PRECIP, "--", "");
+  }
+
+  // Hairline matrix dividers
+  renderer.fillRectDither(left, gridTop + rowH, width, 1, Color::DarkGray);
+  renderer.fillRectDither(left + colW, gridTop + 8, 1, gridH - 16, Color::DarkGray);
+  renderer.fillRectDither(left + colW * 2, gridTop + 8, 1, gridH - 16, Color::DarkGray);
+
+  const int lblH = renderer.getLineHeight(FIT_SMALL_FONT_ID);
+  constexpr float kDetailScale = 1.3f;
+  const int valH = static_cast<int>(renderer.getLineHeight(FIT_TITLE_FONT_ID) * kDetailScale);
+  const int valAsc = renderer.getFontAscenderSizeScaled(FIT_TITLE_FONT_ID, kDetailScale);
+  const int lblAsc = renderer.getFontAscenderSize(FIT_SMALL_FONT_ID);
+  for (int i = 0; i < 6; ++i) {
+    const int c = i % 3;
+    const int r = i / 3;
+    const int cellX = left + c * colW + (c == 0 ? 0 : 16);
+    const int cellW = colW - (c == 0 ? 12 : 24);
+    const int cellY = gridTop + r * rowH + (rowH - lblH - 4 - valH) / 2;
+    renderer.drawText(FIT_SMALL_FONT_ID, cellX, cellY,
+                      renderer.truncatedText(FIT_SMALL_FONT_ID, I18N.get(cells[i].label), cellW).c_str());
+    const int valY = cellY + lblH + 4;
+    renderer.drawTextScaled(FIT_TITLE_FONT_ID, cellX, valY, cells[i].value, true, EpdFontFamily::BOLD, kDetailScale);
+    if (cells[i].unit[0] != '\0') {
+      const int ux =
+          cellX + renderer.getTextWidthScaled(FIT_TITLE_FONT_ID, cells[i].value, EpdFontFamily::BOLD, kDetailScale) + 5;
+      const int availU = cellX + cellW - ux;
+      if (availU > 10) {
+        renderer.drawText(FIT_SMALL_FONT_ID, ux, valY + valAsc - lblAsc,
+                          renderer.truncatedText(FIT_SMALL_FONT_ID, cells[i].unit, availU).c_str());
+      }
+    }
+  }
+}
+#endif
 
 // Landscape, `left` onwards:
 //
@@ -636,7 +887,7 @@ int WeatherActivity::drawCurrentConditions(const int left, const int right, cons
   const auto& cur = weatherData.current;
   const int iconScale = heroIconScale();
   const int iconSize = WEATHER_ICON_SIZE * iconScale;
-  drawWeatherIcon(renderer, getWeatherIconLarge(getWeatherIconType(cur.weatherCode, cur.isDay)), left, top, iconScale);
+  drawWeatherIcon(renderer, getWeatherIconType(cur.weatherCode, cur.isDay), left, top, iconScale);
 
   char temp[16];
   snprintf(temp, sizeof(temp), "%ld", lroundf(cur.temperature));
@@ -665,12 +916,14 @@ int WeatherActivity::drawCurrentConditions(const int left, const int right, cons
 }
 
 // The place and the day the forecast was fetched, right-aligned. Returns the bottom.
-int WeatherActivity::drawPlaceAndDate(const int left, const int right, const int placeFontId) {
-  int y = EDGE / 2;
+int WeatherActivity::drawPlaceAndDate(const int left, const int right, const int placeFontId, const int top,
+                                     const bool leftAligned) {
+  int y = top;
   const std::string place = WEATHER_SETTINGS.getLocationName();
   if (!place.empty()) {
     const auto shown = renderer.truncatedText(placeFontId, place.c_str(), right - left, EpdFontFamily::BOLD);
-    renderer.drawText(placeFontId, right - renderer.getTextWidth(placeFontId, shown.c_str(), EpdFontFamily::BOLD), y,
+    const int x = leftAligned ? left : right - renderer.getTextWidth(placeFontId, shown.c_str(), EpdFontFamily::BOLD);
+    renderer.drawText(placeFontId, x, y,
                       shown.c_str(), true, EpdFontFamily::BOLD);
     // The line box of a reader face is generous; the date sits under the place's ink, not under its leading.
     y += renderer.getFontAscenderSize(placeFontId) + 6;
@@ -683,7 +936,8 @@ int WeatherActivity::drawPlaceAndDate(const int left, const int right, const int
     char date[48];
     snprintf(date, sizeof(date), "%s, %s %d", I18N.get(DAY_NAME_IDS[t.tm_wday]), I18N.get(MONTH_NAME_IDS[t.tm_mon]),
              t.tm_mday);
-    renderer.drawText(HEADING_FONT_ID, right - renderer.getTextWidth(HEADING_FONT_ID, date), y, date);
+    renderer.drawText(HEADING_FONT_ID, leftAligned ? left : right - renderer.getTextWidth(HEADING_FONT_ID, date), y,
+                      date);
     y += renderer.getLineHeight(HEADING_FONT_ID);
   }
   return y;
@@ -710,7 +964,7 @@ int WeatherActivity::drawDays(const int left, const int right, const int top) {
     renderer.drawText(HEADING_FONT_ID, centre - renderer.getTextWidth(HEADING_FONT_ID, name, EpdFontFamily::BOLD) / 2,
                       top, name, true, EpdFontFamily::BOLD);
 
-    drawWeatherIcon(renderer, getWeatherIconLarge(getWeatherIconType(day.weatherCode, true)),
+    drawWeatherIcon(renderer, getWeatherIconType(day.weatherCode, true),
                     centre - WEATHER_ICON_SIZE / 2, iconTop, 1);
 
     char temps[24];

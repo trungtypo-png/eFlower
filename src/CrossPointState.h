@@ -158,6 +158,7 @@ class CrossPointState {
   // How New and Authors show their lists, each chosen there from Options > View: New as covers, like
   // Recent Books; Authors in Details, its rows being names.
   uint8_t addedBooksView = 2;
+  uint8_t allBooksView = 2;
   uint8_t authorsView = 1;
   // When false, setup() skips the boot screen on wake and instead restores the
   // saved framebuffer overlaid with a loading icon (Quick Resume).

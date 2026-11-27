@@ -9,6 +9,8 @@
 #include "TtsVoicePickerActivity.h"
 #include "activities/SliderPickerActivity.h"
 #include "activities/util/KeyboardEntryActivity.h"
+#include "components/themes/BaseTheme.h"
+#include "components/themes/MetalioSettingsStyle.h"
 #include "tts/TtsEngine.h"
 #include "tts/TtsSettingsStore.h"
 
@@ -16,6 +18,14 @@ void TtsSettingsActivity::onEnter() {
   TTS_SETTINGS.ensureLoaded();
   UiListActivity::onEnter();
   requestUpdate();
+}
+
+const char* TtsSettingsActivity::headerTitle() const {
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  return readerQuickMode_ ? tr(STR_TTS_SETTINGS) : tr(STR_METALIO_ADVANCED_AUDIO);
+#else
+  return tr(STR_TTS_SETTINGS);
+#endif
 }
 
 void TtsSettingsActivity::loop() {
@@ -91,13 +101,48 @@ void TtsSettingsActivity::rebuildRows() {
 }
 
 void TtsSettingsActivity::buildScreen(UiScreen& screen) {
-  layoutListArea(screen);
   rebuildRows();
   auto props = listProps(screen);
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  const auto header = listHeaderRect();
+  const auto top = static_cast<int16_t>(header.y + header.height);
+  MetalioSettingsStyle::drawCanvas(screen.target(), screen.frame().screen(), top);
+  constexpr auto inset = MetalioStyle::sideInset;
+  screen.setContentMarginFromScreen({static_cast<int16_t>(top + 16), inset, 16, inset});
+  MetalioSettingsStyle::apply(props, screen.theme().bodyText);
+  props.rowInset = 0;
+  props.rowHeight = 78;
+  props.rowPaddingY = 12;
+  props.headerRowHeight = 36;
+
+  const int voiceStart = readerQuickMode_ ? 0 : 1;
+  const int playbackStart = readerQuickMode_ ? 3 : 6;
+  const int serviceStart = readerQuickMode_ ? rowCount_ : 10;
+  for (int i = 0; i < rowCount_; ++i) {
+    auto& row = rowItems_[i];
+    if (i == voiceStart) row.sectionHeading = tr(STR_METALIO_VOICE_GROUP);
+    if (i == playbackStart) row.sectionHeading = tr(STR_METALIO_PLAYBACK_GROUP);
+    if (i == serviceStart) row.sectionHeading = tr(STR_METALIO_SERVICE_GROUP);
+    row.boxCorners = i == 0 || row.sectionHeading ? freeink::ui::CornersTop : 0;
+    if (i + 1 == voiceStart || i + 1 == playbackStart || i + 1 == serviceStart || i + 1 == rowCount_) {
+      row.boxCorners |= freeink::ui::CornersBottom;
+    }
+    if (!activatesOnFirstTap(i)) {
+      row.valueIcon = &MetalioNavIcons::chevron;
+    }
+  }
+#else
+  layoutListArea(screen);
   props.labelText = {};
+#endif
   props.items = rowItems_;
   props.count = static_cast<uint16_t>(rowCount_);
   addList(screen, props, /*hasSubtitle=*/true);
+}
+
+bool TtsSettingsActivity::activatesOnFirstTap(const int index) const {
+  return FREEINK_DEVICE_METALIO_EINK4_PLUS &&
+         (index == 2 || (!readerQuickMode_ && index >= 6 && index <= 8));
 }
 
 void TtsSettingsActivity::activateIndex(const int index) {

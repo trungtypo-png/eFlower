@@ -16,9 +16,6 @@
 #include "activities/ListTabBar.h"
 #include "activities/RenderLock.h"
 #include "components/UIThemeTokens.h"
-#if FREEINK_DEVICE_METALIO_EINK4_PLUS
-#include "components/icons/readerBarIcons56.h"
-#endif
 #include "util/SerialCommandGrammar.h"
 #if FREEINK_CAP_AUDIO
 #include "tts/TtsSettingsStore.h"
@@ -65,17 +62,19 @@ void ReaderBarsController::begin(const bool touch, const bool fontWaits) {
   area = fui::Rect{0, 0, static_cast<int16_t>(renderer.getScreenWidth()),
                    static_cast<int16_t>(renderer.getScreenHeight())};
 #if FREEINK_DEVICE_METALIO_EINK4_PLUS
-  const int16_t barTabHeight = static_cast<int16_t>(ListTabBar::HEIGHT * 2);
+  constexpr int16_t barTabHeight = 76;
 #else
   const int16_t barTabHeight = ListTabBar::HEIGHT;
 #endif
   metrics =
       ReaderBarsLayout::metricsFor(uiTarget, uiThemeTokens(uiTarget), barTabHeight, touch, area.width, area.height);
 #if FREEINK_DEVICE_METALIO_EINK4_PLUS
-  metrics.topBar = static_cast<int16_t>(std::max<int>(metrics.topBar, 112));
-  metrics.row = static_cast<int16_t>(metrics.row * 3 / 2);
-  metrics.button = static_cast<int16_t>(metrics.button * 2);
-  metrics.gap = static_cast<int16_t>(metrics.gap * 3 / 2);
+  metrics.topBar = 0;
+  metrics.button = static_cast<int16_t>(std::max<int>(58, metrics.button));
+  metrics.gap = 10;
+  metrics.sideInset = MetalioStyle::sideInset;
+  focusedTab = Tab::Progress;
+  panel = Panel::Progress;
 #endif
   fontLabel = fontOptionLabel(layout.font);
   // Three actions, one handler: FreeInkApp keeps 8 a screen and drops any past that without a sign.
@@ -88,8 +87,12 @@ void ReaderBarsController::begin(const bool touch, const bool fontWaits) {
 void ReaderBarsController::appendDebugState(std::string& out) const {
   static constexpr const char* kFocus[] = {"none", "exit",   "star",  "tabs", "prev", "goto",
                                            "next", "layout", "title", "pull", "push", "list"};
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  static constexpr const char* kTab[] = {"progress", "navigation", "layout", "orientation", "more"};
+#else
   static constexpr const char* kTab[] = {"navigation", "progress", "layout", "orientation", "more"};
-  static constexpr const char* kPanel[] = {"none", "progress", "layout", "navigation", "orientation"};
+#endif
+  static constexpr const char* kPanel[] = {"none", "progress", "layout", "navigation", "orientation", "tools"};
   SerialCommandGrammar::appendField(out, "focus", kFocus[static_cast<uint8_t>(focus)]);
   SerialCommandGrammar::appendField(out, "tab", kTab[static_cast<uint8_t>(focusedTab)]);
   SerialCommandGrammar::appendField(out, "panel", kPanel[static_cast<uint8_t>(panel)]);
@@ -146,6 +149,62 @@ ReaderBarsLayout::Model ReaderBarsController::model() const {
 
 void ReaderBarsController::fillList(ReaderBarsLayout::Model& model, const Panel which) const {
   uint8_t count = 0;
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  const auto add = [&](const StrId label, const Button button, const char* value = nullptr,
+                       const Button decrement = Button::Dismiss) {
+    if (count < kMaxListRows) model.list[count++] = {text(label), button, false, value, decrement};
+  };
+  const auto step = [&](const Control control) {
+    const auto offset = static_cast<uint8_t>(control);
+    add(kControlLabels[offset], static_cast<Button>(static_cast<uint8_t>(Button::StepUp) + offset), cellValue(control),
+        static_cast<Button>(static_cast<uint8_t>(Button::StepDown) + offset));
+  };
+  switch (which) {
+    case Panel::Progress:
+      add(StrId::STR_SELECT_CHAPTER, Button::Chapters, model.chapterValue);
+      add(StrId::STR_GO_TO_PERCENT, Button::GoTo, model.bookValue);
+      add(StrId::STR_STARRED_PAGES, Button::StarredPages);
+      add(StrId::STR_SEARCH, Button::Search);
+      if (info.hasPrintedPages) add(StrId::STR_GO_TO_PRINTED_PAGE, Button::PrintedPage);
+      break;
+    case Panel::Navigation:
+      TTS_SETTINGS.ensureLoaded();
+      ttsSpeedValue_ = TTS_SETTINGS.getSpeedString();
+      add(info.ttsActive ? StrId::STR_METALIO_STOP_AUDIO : StrId::STR_METALIO_START_AUDIO, Button::Tts);
+      add(StrId::STR_TTS_VOICE, Button::TtsVoice, TTS_SETTINGS.getVoice().c_str());
+      add(StrId::STR_TTS_SPEED, Button::TtsSpeed, ttsSpeedValue_.c_str());
+      add(StrId::STR_TTS_EMOTION, Button::TtsEmotion, TTS_SETTINGS.getEmotionLabel());
+      add(StrId::STR_TTS_PREFETCH_CHAPTER, Button::TtsPrefetch);
+      break;
+    case Panel::Layout:
+      add(StrId::STR_LAYOUT_FONT, Button::Font, fontLabel.c_str());
+      step(Control::Size);
+      step(Control::Darkness);
+      add(StrId::STR_THIS_BOOK_ONLY, Button::ThisBook, onOff(thisBookOnly));
+      break;
+    case Panel::Orientation: {
+      constexpr StrId orientations[] = {StrId::STR_PORTRAIT, StrId::STR_LANDSCAPE_CW, StrId::STR_INVERTED,
+                                        StrId::STR_LANDSCAPE_CCW};
+      step(Control::Line);
+      step(Control::Margin);
+      add(StrId::STR_LAYOUT_ALIGN, Button::Align, cellValue(Control::Align));
+      add(StrId::STR_ORIENTATION, Button::Rotate, text(orientations[info.orientation % 4]));
+      if (info.hasAutoRotate) add(StrId::STR_AUTO_ROTATE, Button::AutoRotate, onOff(autoRotate));
+      add(StrId::STR_THIS_BOOK_ONLY, Button::ThisBook, onOff(thisBookOnly));
+      break;
+    }
+    case Panel::Tools:
+      add(StrId::STR_DICTIONARY, Button::Dictionary);
+      add(StrId::STR_FOOTNOTES, Button::Footnotes);
+      add(StrId::STR_AUTO_TURN_SECONDS, Button::AutoTurn);
+      add(StrId::STR_BOOK_INFO, Button::Info);
+      add(StrId::STR_READING_STATS_FOR_THIS_BOOK, Button::ReadingStats);
+      add(StrId::STR_MORE, Button::More);
+      break;
+    case Panel::None:
+      break;
+  }
+#else
   const auto add = [&](const StrId label, const Button button, const bool marked) {
     if (count < kMaxListRows) model.list[count++] = {text(label), button, marked};
   };
@@ -188,8 +247,10 @@ void ReaderBarsController::fillList(ReaderBarsLayout::Model& model, const Panel 
     case Panel::None:
     case Panel::Progress:
     case Panel::Layout:
+    case Panel::Tools:
       break;
   }
+#endif
   model.listCount = count;
 }
 
@@ -212,7 +273,7 @@ ReaderLayoutSheet::Model ReaderBarsController::sheetModel() {
 }
 
 // A control's value as its cell shows it. Numbers go into cellValues, kept for the pass that draws them.
-const char* ReaderBarsController::cellValue(const Control control) {
+const char* ReaderBarsController::cellValue(const Control control) const {
   char* number = cellValues[static_cast<uint8_t>(control)];
   switch (control) {
     case Control::Size:
@@ -251,12 +312,23 @@ void ReaderBarsController::barsScreen(UiScreen& screen, void* user) {
 void ReaderBarsController::buildBars(UiScreen& screen) {
   // An icon a tab, as KOReader's: five labels did not fit across the Murphy's 240 px, nor most of the translations.
 #if FREEINK_DEVICE_METALIO_EINK4_PLUS
-  const freeink::Icon* icons[kTabCount] = {&icon_tts_56, &icon_progress_56, &icon_layout_56, &icon_orientation_56,
-                                           &icon_more_56};
+  constexpr fui::BitmapRef icons[] = {MetalioNavIcons::goTo, MetalioNavIcons::listen, MetalioNavIcons::type,
+                                      MetalioNavIcons::page, MetalioNavIcons::more};
+  constexpr StrId labels[] = {StrId::STR_METALIO_GO_TO, StrId::STR_METALIO_LISTEN, StrId::STR_METALIO_TYPE,
+                              StrId::STR_METALIO_PAGE, StrId::STR_MORE};
+  for (uint8_t i = 0; i < kTabCount; ++i) {
+    const auto tab = static_cast<Tab>(i);
+    tabs[i].selected = tab == focusedTab;
+    tabs[i].label = tabs[i].selected ? text(labels[i]) : nullptr;
+    tabs[i].icon = icons[i];
+    tabs[i].value = static_cast<int16_t>(i);
+  }
+  auto props = ListTabBar::props(screen, tabs, kTabCount, ACTION_TAB, focus == Focus::Tabs);
+  props.text = screen.theme().smallText;
+  ReaderBarsLayout::build(screen, model(), metrics, props);
 #else
   const freeink::Icon* icons[kTabCount] = {&icon_navigation_32, &icon_progress_32, &icon_layout_32,
                                            &icon_orientation_32, &icon_more_32};
-#endif
   for (uint8_t i = 0; i < kTabCount; ++i) {
     tabs[i].label = nullptr;
     tabs[i].icon = fui::bitmapFromIcon(*icons[i]);
@@ -269,20 +341,11 @@ void ReaderBarsController::buildBars(UiScreen& screen) {
         (panel == Panel::Orientation && tab == Tab::Orientation) || (focus == Focus::Tabs && tab == focusedTab);
   }
   fui::TabBarProps props = ListTabBar::props(screen, tabs, kTabCount, ACTION_TAB, focus == Focus::Tabs);
-#if FREEINK_DEVICE_METALIO_EINK4_PLUS
-  props.iconSize = 56;
-  props.iconPainter = [](fui::DrawTarget& target, const fui::Rect rect, const fui::TabItem& tab, const uint8_t,
-                         void*) -> bool {
-    if (!tab.icon) return false;
-    const fui::Paint ink = fui::Paint::solid(tab.selected ? fui::Color::White : fui::Color::Black);
-    target.bitmap(rect, tab.icon, fui::BitmapMode::Center, ink);
-    return true;
-  };
-#endif
   const ReaderLayoutSheet::Model sheet = sheetModel();
   ReaderBarsLayout::Model bars = model();
   bars.layout = &sheet;
   ReaderBarsLayout::build(screen, bars, metrics, props);
+#endif
 }
 
 void ReaderBarsController::draw() { renderUi(); }
@@ -324,6 +387,25 @@ void ReaderBarsController::formatAutoRotateLabel() {
 }
 
 void ReaderBarsController::openTab(const Tab tab) {
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  constexpr Panel panels[] = {Panel::Progress, Panel::Navigation, Panel::Layout, Panel::Orientation, Panel::Tools};
+  if (tab == Tab::Count) return;
+  const Panel wanted = panels[static_cast<uint8_t>(tab)];
+  if (!fits(wanted)) {
+    close(ReaderBarsResult::Action::More);
+    return;
+  }
+  const int16_t oldHeight = ReaderBarsLayout::bottomHeight(model(), metrics, area.height);
+  {
+    RenderLock lock;
+    focusedTab = tab;
+    panel = wanted;
+    listFocus = 0;
+    if (focus != Focus::None) focus = Focus::List;
+  }
+  pageRedraw_ = ReaderBarsLayout::bottomHeight(model(), metrics, area.height) < oldHeight;
+  redraw_ = true;
+#else
   switch (tab) {
     case Tab::More:
       close(ReaderBarsResult::Action::More);
@@ -371,10 +453,13 @@ void ReaderBarsController::openTab(const Tab tab) {
     case Tab::Count:
       return;
   }
+#endif
 }
 
 bool ReaderBarsController::fits(const Panel wanted) const {
+#if !FREEINK_DEVICE_METALIO_EINK4_PLUS
   if (wanted == Panel::Layout) return ReaderBarsLayout::layoutFits(metrics, area.height);
+#endif
   // As the panel would lie, without opening it.
   ReaderBarsLayout::Model probe = model();
   probe.panel = wanted;
@@ -421,7 +506,49 @@ void ReaderBarsController::onAction(const fui::ActionEvent& event, void* user) {
 }
 
 void ReaderBarsController::pressButton(const Button button) {
+  const auto value = static_cast<uint8_t>(button);
+  const auto down = static_cast<uint8_t>(Button::StepDown);
+  const auto up = static_cast<uint8_t>(Button::StepUp);
+  if (value >= down && value < up + ReaderLayout::kStepperCount) {
+    const bool increase = value >= up;
+    pressControl(static_cast<Control>(value - (increase ? up : down)), increase ? 1 : -1);
+    return;
+  }
   switch (button) {
+    case Button::Dismiss:
+      close(ReaderBarsResult::Action::None);
+      return;
+    case Button::Font:
+      nextFont();
+      return;
+    case Button::ThisBook:
+      flipThisBookOnly();
+      return;
+    case Button::Align:
+      pressControl(Control::Align, 1);
+      return;
+    case Button::Rotate:
+      close(ReaderBarsResult::Action::Orientation);
+      result_.orientation = static_cast<uint8_t>((info.orientation + 1) % CrossPointSettings::ORIENTATION_COUNT);
+      return;
+    case Button::More:
+      close(ReaderBarsResult::Action::More);
+      return;
+    case Button::Dictionary:
+      close(ReaderBarsResult::Action::Dictionary);
+      return;
+    case Button::Footnotes:
+      close(ReaderBarsResult::Action::Footnotes);
+      return;
+    case Button::AutoTurn:
+      close(ReaderBarsResult::Action::AutoTurn);
+      return;
+    case Button::ReadingStats:
+      close(ReaderBarsResult::Action::ReadingStats);
+      return;
+    case Button::StepDown:
+    case Button::StepUp:
+      return;
     case Button::Exit:
       close(ReaderBarsResult::Action::Exit);
       return;
@@ -588,6 +715,22 @@ void ReaderBarsController::moveAlongRow(const int step) {
   ReaderLayoutSheet::Target all[ReaderLayoutSheet::kMaxTargets];
   const uint8_t count = focus == Focus::Layout ? layoutTargets(all) : 0;
   const ReaderBarsLayout::Model now = model();
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  if (step != 0 && focus == Focus::Tabs) {
+    const int next = static_cast<int>(focusedTab) + step;
+    if (next >= 0 && next < kTabCount) {
+      openTab(static_cast<Tab>(next));
+      RenderLock lock;
+      focus = Focus::Tabs;
+    }
+    return;
+  }
+  if (step != 0 && focus == Focus::List && listFocus < now.listCount &&
+      now.list[listFocus].decrement != Button::Dismiss) {
+    pressButton(step < 0 ? now.list[listFocus].decrement : now.list[listFocus].button);
+    return;
+  }
+#endif
   const uint8_t columns = ReaderBarsLayout::listColumns(now, metrics, area.height);
   RenderLock lock;
   switch (focus) {
@@ -641,6 +784,24 @@ void ReaderBarsController::moveAlongRow(const int step) {
 // Up/Down: between the rows as they lie on screen, the top bar, the open panel's rows, and the tabs. The Progress
 // buttons are entered on Go to %, the top bar on the star, the Layout sheet on its nearest target.
 void ReaderBarsController::moveBetweenRows(const int step) {
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  const auto now = model();
+  const int columns = ReaderBarsLayout::listColumns(now, metrics, area.height);
+  RenderLock lock;
+  if (focus == Focus::None) {
+    focus = Focus::Tabs;
+  } else if (focus == Focus::Tabs && step < 0 && now.listCount > 0) {
+    focus = Focus::List;
+    listFocus = static_cast<uint8_t>(((now.listCount - 1) / columns) * columns);
+  } else if (focus == Focus::List) {
+    const int next = listFocus + step * columns;
+    if (next >= now.listCount) {
+      focus = Focus::Tabs;
+    } else if (next >= 0) {
+      listFocus = static_cast<uint8_t>(next);
+    }
+  }
+#else
   ReaderLayoutSheet::Target all[ReaderLayoutSheet::kMaxTargets];
   const uint8_t count = panel == Panel::Layout ? layoutTargets(all) : 0;
   const ReaderBarsLayout::Model now = model();
@@ -741,6 +902,7 @@ void ReaderBarsController::moveBetweenRows(const int step) {
       return;
     }
   }
+#endif
 }
 
 void ReaderBarsController::handleInput(MappedInputManager& mappedInput) {

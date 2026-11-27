@@ -11,7 +11,11 @@
 #include "MappedInputManager.h"
 #include "components/UITheme.h"
 #include "components/UIThemeTokens.h"
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+#include "components/icons/metalioNav.h"
+#endif
 #include "components/themes/PanelMetrics.h"
+#include "fontIds.h"
 #include "tts/TtsEngine.h"
 #include "tts/TtsSettingsStore.h"
 
@@ -123,10 +127,16 @@ void VolumePanelActivity::panelScreen(UiScreen& screen, void* user) {
 
 void VolumePanelActivity::buildPanelScreen(UiScreen& screen) {
   const fui::ThemeTokens& theme = screen.theme();
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  constexpr int16_t headerBand = 54;
+  constexpr int16_t sideInset = 24;
+  constexpr int16_t controlHeight = 80;
+#else
   const auto& uiMetrics = UITheme::getInstance().getMetrics();
   const int16_t headerBand = static_cast<int16_t>(uiMetrics.topPadding + uiMetrics.headerHeight);
   const int16_t sideInset = 28;
   const int16_t controlHeight = 88;
+#endif
 
   fui::SheetProps chrome;
   chrome.anchor = fui::SheetEdge::Bottom;
@@ -146,6 +156,10 @@ void VolumePanelActivity::buildPanelScreen(UiScreen& screen) {
   row.sliderAction = ACTION_VOLUME;
   row.decrement = ACTION_VOLUME_STEP;
   row.increment = ACTION_VOLUME_STEP;
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  row.toggleAction = ACTION_MUTE;
+  row.toggleIcon = volume_ == 0 ? MetalioNavIcons::volumeMute : MetalioNavIcons::volumeOn;
+#endif
   screen.sliderRow(row, controlHeight);
 }
 
@@ -154,21 +168,35 @@ void VolumePanelActivity::render(RenderLock&&) {
 
   const auto& metrics = UITheme::getInstance().getMetrics();
   const auto tokens = uiThemeTokens(uiTarget);
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  constexpr int16_t headerBand = 54;
+  constexpr int16_t controlHeight = 80;
+#else
   const int16_t headerBand = static_cast<int16_t>(metrics.topPadding + metrics.headerHeight);
+  constexpr int16_t controlHeight = 88;
+#endif
   fui::SliderRowProps probe;
   probe.labelText = tokens.smallText;
   probe.labelText.bold = true;
   probe.captionGap = tokens.spaceMd;
-  const int16_t rowH = fui::sliderRowHeight(uiTarget, probe, 88);
+  const int16_t rowH = fui::sliderRowHeight(uiTarget, probe, controlHeight);
   const fui::SheetProps sheet;
   panelHeight_ = static_cast<int16_t>(headerBand + tokens.spaceLg + rowH + tokens.spaceLg + sheet.grabberMargin +
                                       sheet.grabberHeight + sheet.grabberInset);
 
   renderUi();
 
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  const int sheetTop = renderer.getScreenHeight() - panelHeight_ - uiTarget.deviceContext().safeArea.bottom;
+  const int titleY = sheetTop + sheet.grabberMargin + sheet.grabberHeight + sheet.grabberInset;
+  renderer.drawText(UI_12_FONT_ID, 24, titleY + (headerBand - renderer.getLineHeight(UI_12_FONT_ID)) / 2,
+                    tr(STR_TTS_VOLUME), true, EpdFontFamily::BOLD);
+  renderer.drawLine(24, titleY + headerBand - 1, renderer.getScreenWidth() - 24, titleY + headerBand - 1, true);
+#else
   const int headerY = renderer.getScreenHeight() - panelHeight_ - uiTarget.deviceContext().safeArea.bottom +
                       sheet.grabberMargin + sheet.grabberHeight + sheet.grabberInset + metrics.topPadding;
   GUI.drawHeader(renderer, Rect{0, headerY, renderer.getScreenWidth(), metrics.headerHeight}, tr(STR_TTS_VOLUME));
+#endif
   renderer.displayBuffer();
   firstRender_ = false;
 }

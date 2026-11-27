@@ -834,14 +834,18 @@ def generate_keys_header(
         "",
         "// English is carried uncompressed: it is the fallback for every other",
         "// language, so it must be readable without touching flash storage.",
-        "// Every other language is a pack on the SD card (LangPack.h) that",
-        "// FlashLangPartition materialises into the spiffs tail on demand.",
+        "// Metalio also carries Vietnamese in the image. Other languages use",
+        "// SD packs (LangPack.h) loaded on demand.",
         "namespace i18n_strings {",
     ]
 
     en_code = languages[0]
     lines.append(f"extern const char STRINGS_{en_code}_DATA[];")
     lines.append(f"extern const uint16_t OFFSETS_{en_code}[];")
+    lines.append("#if FREEINK_DEVICE_METALIO_EINK4_PLUS")
+    lines.append("extern const char STRINGS_VI_DATA[];")
+    lines.append("extern const uint16_t OFFSETS_VI[];")
+    lines.append("#endif")
     lines.append("")
     lines.append("// What a language pack on the card names its strings by: FNV-1a of each key's name, by StrId")
     lines.append("// (langpack::keyHash), and every StrId in ascending order of its hash, to find one by its hash.")
@@ -1076,6 +1080,28 @@ def generate_strings_cpp(
         )
     lines.append("};")
     lines.append("")
+
+    # Metalio ships both interface languages in flash so the selector works offline.
+    if "VI" in languages:
+        vi_index = languages.index("VI")
+        vi_offsets = []
+        vi_offset = 0
+        lines += ["#if FREEINK_DEVICE_METALIO_EINK4_PLUS", 'const char STRINGS_VI_DATA[] = ""']
+        for key, english in zip(string_keys, en_strings):
+            translated = translations[key][vi_index]
+            if translated == english:
+                vi_offsets.append(0x8000)
+                continue
+            vi_offsets.append(vi_offset)
+            _append_string_data_entry(lines, translated)
+            vi_offset += len(translated.encode("utf-8")) + 1
+        if vi_offset > 0x7FFF:
+            raise ValueError(f"Vietnamese string data exceeds 15-bit offsets: {vi_offset} bytes")
+        lines[-1] += ";"
+        lines.append("const uint16_t OFFSETS_VI[] = {")
+        for i in range(0, len(vi_offsets), chunk_size):
+            lines.append("    " + ", ".join(str(o) for o in vi_offsets[i : i + chunk_size]) + ",")
+        lines += ["};", "#endif", ""]
 
     # --- The key hashes a card pack names its strings by ----------------------
     hashes = [key_hash(k) for k in string_keys]

@@ -23,6 +23,9 @@ class ReadingStatsActivity final : public Activity {
   ReadingStatsStore::Summary summary_;
   std::vector<BookReadingStats> topBooks_;  // up to three, most time first
   void loadSummary();
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  void renderMetalio();
+#endif
 
   // Last millis() at which we refreshed the live "this session" block.
   // We only redraw once per second to avoid hammering the e-ink panel.

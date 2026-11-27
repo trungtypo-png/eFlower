@@ -84,6 +84,12 @@ enum class SettingAction {
   SyncTime,
   Weather,
   TtsSettings,
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  TtsVoice,
+  TtsSpeed,
+  TtsOutput,
+  TtsAccount,
+#endif
   ReadingStats,
   DictionarySelect,
   SleepTimeoutPicker,
@@ -500,6 +506,20 @@ struct SettingInfo {
     if (!enumLabels.empty()) return static_cast<uint8_t>(enumLabels.size());
     return static_cast<uint8_t>(enumValues.size() + enumLiteralCount);
   }
+
+  [[nodiscard]] bool cyclesOnTap() const {
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+    if (type != SettingType::ENUM || nameId == StrId::STR_FONT_FAMILY || nameId == StrId::STR_TXT_FONT_FAMILY) {
+      return false;
+    }
+    const auto count = getEnumOptionCount();
+    return count == 2 || count == 3;
+#else
+    return false;
+#endif
+  }
+
+  [[nodiscard]] bool opensSelector() const { return usesSelectorActivity && !cyclesOnTap(); }
 
   // The option's label as a BORROWED pointer, or nullptr when this row keeps its labels as
   // std::strings (enumLabels) and there is no such pointer to hand out.

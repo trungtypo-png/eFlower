@@ -15,6 +15,10 @@
 #include "components/themes/HeaderLayout.h"
 #include "components/themes/PanelMetrics.h"
 #include "fontIds.h"
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+#include "activities/ListTabBar.h"
+#include "components/themes/MetalioSettingsStyle.h"
+#endif
 #if FREEINK_CAP_AUDIO
 #include "activities/settings/TtsSettingsActivity.h"
 #include "tts/TtsEngine.h"
@@ -724,10 +728,14 @@ std::string EpubReaderMenuActivity::getItemValueString(int index) const {
 
 void EpubReaderMenuActivity::onExit() { TabbedUiListActivity::onExit(); }
 
+bool EpubReaderMenuActivity::activatesOnFirstTap(const int index) const {
+  return index >= 0 && index < listCount() && activeMenuItems()[index].cyclesOnTap();
+}
+
 void EpubReaderMenuActivity::activateIndex(const int index) {
   if (index < 0 || index >= listCount()) return;
   auto& item = activeMenuItems()[index];
-  if (item.usesSelectorActivity) {
+  if (item.opensSelector()) {
     auto selector = createSelectorActivity(item, renderer, mappedInput);
     if (selector) startActivityForResult(std::move(selector), [this](const ActivityResult&) { requestUpdate(); });
     return;
@@ -756,6 +764,11 @@ void EpubReaderMenuActivity::materializeListWindow() {
     row.label = windowLabels[offset].c_str();
     row.value = windowValues[offset].empty() ? nullptr : windowValues[offset].c_str();
     row.actionValue = static_cast<int16_t>(index);
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+    MetalioSettingsStyle::setActionChevron(row);
+    row.boxCorners = index == windowFirst ? fui::CornersTop : 0;
+    if (index + 1 == items.size()) row.boxCorners |= fui::CornersBottom;
+#endif
   }
 }
 
@@ -837,10 +850,29 @@ void EpubReaderMenuActivity::buildScreen(UiScreen& screen) {
                   static_cast<int16_t>(renderer.getScreenHeight() - (contentRect.y + contentRect.height)),
                   static_cast<int16_t>(contentRect.x)});
 
+  auto props = listProps(screen);
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  MetalioSettingsStyle::drawCanvas(screen.target(), screen.frame().screen(), top);
+  constexpr auto inset = MetalioStyle::sideInset;
+  screen.setContentMarginFromScreen({static_cast<int16_t>(top + 12), inset, 16, inset});
+  constexpr fui::BitmapRef icons[] = {MetalioNavIcons::goTo, MetalioNavIcons::control,
+                                      MetalioNavIcons::transfer, MetalioNavIcons::more};
+  fui::TabItem tabs[MENU_TAB_COUNT]{};
+  for (uint8_t slot = 0; slot < visibleTabCount; ++slot) {
+    tabs[slot].label = tabLabel(slot);
+    tabs[slot].icon = icons[static_cast<uint8_t>(visibleTabs[slot])];
+    tabs[slot].value = slot;
+    tabs[slot].selected = slot == selectedTab();
+  }
+  const auto tabProps = ListTabBar::props(screen, tabs, visibleTabCount, ACTION_USER, tabsFocused());
+  ListTabBar::drawMetalio(screen, screen.takeTop(MetalioStyle::tabBarHeight), tabProps);
+  screen.spacer(16);
+  MetalioSettingsStyle::apply(props, screen.theme().bodyText);
+  props.rowInset = 0;
+#else
   buildTabBar(screen);
   screen.spacer(6);
-
-  auto props = listProps(screen);
+#endif
   props.count = static_cast<uint16_t>(listCount());
   syncListViewport(screen, props);
   materializeListWindow();

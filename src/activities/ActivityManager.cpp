@@ -249,7 +249,10 @@ void ActivityManager::armGhostClearingRefresh() {
   const int frequency = SETTINGS.getRefreshFrequency();
   const bool cadenceDue = frequency > 0 && !currentActivity->isReaderActivity() &&
                           renderer.ghostClearingHalfWorthwhile(static_cast<uint8_t>(frequency - 1));
-  if (activityChanged || cadenceDue) renderer.setNextDisplayRefreshMode(HalDisplay::HALF_REFRESH);
+  const bool suppressDarkActivityFlash = BoardConfig::isMetalioEInk4Plus() && renderer.isOutputInverted();
+  if ((activityChanged && !suppressDarkActivityFlash) || cadenceDue) {
+    renderer.setNextDisplayRefreshMode(HalDisplay::HALF_REFRESH);
+  }
 }
 
 void ActivityManager::applyOutputPolarity() {

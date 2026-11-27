@@ -26,6 +26,7 @@
 #include "../ActivityResult.h"
 #include "../ListRowTap.h"
 #include "../ListTabBar.h"
+#include "components/themes/MetalioDashboard.h"
 #include "../reader/FinishedBookActivity.h"
 #include "../reader/ReaderActivity.h"
 #include "../settings/ClearCacheActivity.h"
@@ -46,14 +47,22 @@
 #include "MappedInputManager.h"
 #include "RecentBooksStore.h"
 #include "SerialTestApi.h"
+#include "UiFontScale.h"
 #include "components/BookProgressPresentation.h"
 #include "components/UITheme.h"
 #include "components/icons/folder.h"
+#include "components/icons/metalioNav.h"
+#include "components/themes/MetalioSettingsStyle.h"
 #include "fontIds.h"
 
 namespace fui = freeink::ui;
 
 namespace {
+constexpr int16_t kLibraryTabTopGap = 12;
+constexpr int16_t kLibraryTabsHeight = MetalioStyle::tabBarHeight;
+constexpr int16_t kLibraryToolbarTopGap = 10;
+constexpr int16_t kLibraryViewHeight = MetalioStyle::toolbarHeight;
+constexpr int16_t kLibraryGap = 12;
 // The builder's resolver: the author the book lists already show, from details.bin when it is there
 // and from the book (and its sidecar) when not. False -- try again next build -- when that parse
 // could not run just now.
@@ -74,6 +83,7 @@ FileContextMenuActivity::ListSource listSourceFor(const FileBrowserModel::Mode m
     case FileBrowserModel::Mode::Recents:
       return FileContextMenuActivity::ListSource::Recents;
     case FileBrowserModel::Mode::Added:
+    case FileBrowserModel::Mode::AllBooks:
     case FileBrowserModel::Mode::Authors:
       return FileContextMenuActivity::ListSource::Index;
     default:
@@ -143,7 +153,14 @@ void FileBrowserActivity::onEnter() {
 
   RenderLock lock(*this);
   UiListActivity::onEnter();
-  if (libraryTabs()) app.on(ACTION_USER, &FileBrowserActivity::tabActionTrampoline, this);
+  if (libraryTabs()) {
+    app.on(ACTION_USER, &FileBrowserActivity::tabActionTrampoline, this);
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+    app.on(ACTION_USER + 1, [](const fui::ActionEvent& event, void* user) {
+      static_cast<FileBrowserActivity*>(user)->setLibraryView(static_cast<uint8_t>(event.value));
+    }, this);
+#endif
+  }
   resetNavigation(selectedIndex);
 }
 
@@ -202,6 +219,8 @@ uint8_t FileBrowserActivity::chosenView() const {
       return APP_STATE.recentBooksView;
     case Mode::Added:
       return APP_STATE.addedBooksView;
+    case Mode::AllBooks:
+      return APP_STATE.allBooksView;
     case Mode::Authors:
       return APP_STATE.authorsView;
     default:
@@ -224,9 +243,15 @@ bool FileBrowserActivity::coversView() const {
 // from the root (Recent, New, an author's books), the last part of it. A card-wide search keeps the
 // path: the folder is what tells two results apart.
 std::string FileBrowserActivity::rowName(const std::string& entry) const {
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  if (libraryTabs() && !entry.empty() && entry.back() == '/') {
+    return utf8NfcNorm(entry.substr(0, entry.size() - 1));
+  }
+#endif
   const Mode mode = model.getMode();
   const bool bookPath =
-      mode == Mode::Recents || mode == Mode::Added || (mode == Mode::Authors && !model.atAuthorList());
+      mode == Mode::Recents || mode == Mode::Added || mode == Mode::AllBooks ||
+      (mode == Mode::Authors && !model.atAuthorList());
   if (!bookPath) return getFileName(entry);
   const size_t slash = entry.rfind('/');
   return getFileName(slash == std::string::npos ? entry : entry.substr(slash + 1));
@@ -240,6 +265,26 @@ FileBrowserActivity::CoverGrid FileBrowserActivity::coverGrid() const {
   CoverGrid g;
   g.content = UITheme::getContentRect(renderer, true, true);
   const Rect body = UITheme::getBodyRect(renderer, true, true, indexingSubtitle());
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  if (libraryTabs()) {
+    constexpr int margin = MetalioStyle::sideInset - CoverGridLayout::kMargin;
+    g.content.x = margin;
+    g.content.width = renderer.getScreenWidth() - 2 * margin;
+    const Rect header = UITheme::getHeaderRect(renderer, true, true);
+    g.top = header.y + header.height + kLibraryTabTopGap + kLibraryTabsHeight + kLibraryToolbarTopGap +
+            kLibraryViewHeight + kLibraryGap;
+    g.cells = CoverGridLayout::compute({.contentWidth = g.content.width,
+                                      .contentHeight = body.y + body.height - g.top,
+                                      .bottomReserve = 8,
+                                      .maxCellHeight = CoverGridLayout::kMaxCellHeight,
+                                      .maxCellWidth = CoverGridLayout::kMaxCellWidth});
+    const int minLabelH = renderer.getLineHeight(FIT_SMALL_FONT_ID) * 2 + 8;
+    const int maxLabelH = std::max(g.cells.labelHeight, g.cells.rowStride - g.cells.cellHeight - CoverGridLayout::kMargin);
+    g.cells.labelHeight = std::min(maxLabelH, std::max(g.cells.labelHeight, minLabelH));
+    g.perPage = std::max(1, g.cells.cols * g.cells.rows);
+    return g;
+  }
+#endif
   const CoverGridLayout::Placement placed =
       CoverGridLayout::place({.contentWidth = g.content.width,
                               .contentBottom = body.y + body.height,
@@ -255,7 +300,7 @@ FileBrowserActivity::CoverGrid FileBrowserActivity::coverGrid() const {
 
 const char* FileBrowserActivity::indexingSubtitle() const {
   const Mode mode = model.getMode();
-  return indexing && (mode == Mode::Added || mode == Mode::Authors) ? tr(STR_INDEXING) : nullptr;
+  return indexing && FileBrowserModel::usesBookIndex(mode) ? tr(STR_INDEXING) : nullptr;
 }
 
 void FileBrowserActivity::afterUiRender() {
@@ -275,6 +320,17 @@ void FileBrowserActivity::drawCoverGrid() {
     const int y = g.top + (slot / g.cells.cols) * g.cells.rowStride;
     drawCoverCell(i, x, y, g.cells, i == nav.selected);
   }
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  if (libraryTabs() && total > g.perPage) {
+    const int height = g.cells.rows * g.cells.rowStride;
+    const int thumb = std::max(48, height * g.perPage / total);
+    const int lastPage = (total - 1) / g.perPage;
+    const int thumbY = g.top + (height - thumb) * (start / g.perPage) / lastPage;
+    const int x = renderer.getScreenWidth() - 8;
+    renderer.fillRectDither(x + 1, g.top, 2, height, Color::LightGray);
+    renderer.fillRoundedRect(x, thumbY, 4, thumb, 2, Color::Black);
+  }
+#endif
 }
 
 // One cell: the cover slot, then two lines under it. The slot is a 2:3 card centred in the cell --
@@ -284,10 +340,18 @@ void FileBrowserActivity::drawCoverCell(const int index, const int x, const int 
                                         const bool selected) {
   const int tw = cells.cellWidth;
   const int th = cells.cellHeight;
-  if (selected) renderer.fillRect(x, y, tw, th + cells.labelHeight + 3);
-  const int cardH = th - 2;
-  const int cardW = std::min(tw - 2, cardH * 2 / 3);
-  const Rect card{x + (tw - cardW) / 2, y + 1, cardW, cardH};
+  const bool metalioLibrary = FREEINK_DEVICE_METALIO_EINK4_PLUS && libraryTabs();
+  if (metalioLibrary) {
+    if (selected) {
+      renderer.drawRoundedRect(x - 3, y - 3, tw + 6, th + cells.labelHeight + 7, 2, 8, true);
+    }
+  } else if (selected) {
+    renderer.fillRect(x, y, tw, th + cells.labelHeight + 3);
+  }
+  constexpr int cellPad = 1;
+  const int cardH = th - cellPad * 2;
+  const int cardW = std::min(tw - cellPad * 2, cardH * 2 / 3);
+  const Rect card{x + (tw - cardW) / 2, y + cellPad, cardW, cardH};
 
   const std::string entry = model.entryName(static_cast<size_t>(index));
   if (entry.empty()) return;
@@ -323,13 +387,30 @@ void FileBrowserActivity::drawCoverCell(const int index, const int x, const int 
     if (thumb != CoverThumb::Drawn) drawTitleCard(title, card);
     if (thumb == CoverThumb::Missing) coverWork = true;
     // Framed tight round what is drawn: a fitted cover is narrower than the cell.
-    renderer.drawRect(cover.x - 1, cover.y - 1, cover.width + 2, cover.height + 2, !selected);
-    BookProgressPresentation::drawIndicator(renderer, Rect{cover.x - 1, cover.y - 1, cover.width + 2, cover.height + 2},
-                                            percent);
+    if (metalioLibrary) {
+      BookProgressPresentation::drawIndicator(renderer, Rect{cover.x - 1, cover.y - 1, cover.width + 2, cover.height + 2},
+                                              percent);
+      MetalioDashboard::maskAndFrameCover(renderer, cover);
+    } else {
+      renderer.drawRect(cover.x - 1, cover.y - 1, cover.width + 2, cover.height + 2, !selected);
+      BookProgressPresentation::drawIndicator(renderer, Rect{cover.x - 1, cover.y - 1, cover.width + 2, cover.height + 2},
+                                              percent);
+    }
   }
 
   if (selected) SerialTestApi::noteSelection(index, title.c_str());  // the cover grid's CMD:STATE sel=, label=
-  const int labelY = y + th + 3;
+  const int labelY = y + th + (metalioLibrary ? 6 : 2);
+  if (metalioLibrary) {
+    const int lineH = renderer.getLineHeight(FIT_SMALL_FONT_ID);
+    const auto lines = renderer.wrappedText(FIT_SMALL_FONT_ID, title.c_str(), tw - 16, 2, EpdFontFamily::BOLD);
+    int ly = labelY + std::max(0, (cells.labelHeight - static_cast<int>(lines.size()) * lineH) / 2);
+    for (const auto& line : lines) {
+      const int w = renderer.getTextWidth(FIT_SMALL_FONT_ID, line.c_str(), EpdFontFamily::BOLD);
+      renderer.drawText(FIT_SMALL_FONT_ID, x + (tw - w) / 2, ly, line.c_str(), true, EpdFontFamily::BOLD);
+      ly += lineH;
+    }
+    return;
+  }
   const bool black = !selected;
   renderer.drawText(SMALL_FONT_ID, x + 2, labelY,
                     renderer.truncatedText(SMALL_FONT_ID, title.c_str(), cells.labelWidth).c_str(), black);
@@ -359,11 +440,11 @@ FileBrowserActivity::CoverThumb FileBrowserActivity::drawCoverThumb(const std::s
     } else {
       // Never upscaled -- and a current thumbnail always fits, so never scaled at all.
       const float scale = std::min(
-          1.0f, std::min(static_cast<float>(tw - 2) / bmp.getWidth(), static_cast<float>(th - 2) / bmp.getHeight()));
+          1.0f, std::min(static_cast<float>(tw) / bmp.getWidth(), static_cast<float>(th) / bmp.getHeight()));
       drawn.width = static_cast<int>(bmp.getWidth() * scale);
       drawn.height = static_cast<int>(bmp.getHeight() * scale);
-      drawn.x = x + std::max(1, (tw - drawn.width) / 2);
-      drawn.y = y + std::max(1, (th - drawn.height) / 2);
+      drawn.x = x + std::max(0, (tw - drawn.width) / 2);
+      drawn.y = y + std::max(0, (th - drawn.height) / 2);
       renderer.fillRect(drawn.x, drawn.y, drawn.width, drawn.height, false);  // white under it, on a selection
       renderer.drawBitmap1Bit(bmp, drawn.x, drawn.y, drawn.width, drawn.height);
       result = CoverThumb::Drawn;
@@ -392,6 +473,36 @@ void FileBrowserActivity::drawTitleCard(const std::string& title, const Rect& ca
 // A folder at the size of a cover: a tab over a body, drawn in outline, and in the body how many
 // books are in it and below it -- "..." until BookRowResolver has counted them.
 void FileBrowserActivity::drawFolderCard(const Rect& card, const int books) {
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  if (libraryTabs()) {
+    const int bodyH = std::max(54, card.height * 58 / 100);
+    const int bodyY = card.y + (card.height - bodyH) / 2 + 6;
+    const int tabW = card.width * 42 / 100;
+    const int tabH = 14;
+    const int tabY = bodyY - tabH + 2;
+    renderer.fillRoundedRect(card.x, tabY, tabW, tabH + 4, 4, Color::White);
+    renderer.drawRoundedRect(card.x, tabY, tabW, tabH + 4, 1, 4, true);
+    renderer.fillRoundedRect(card.x, bodyY, card.width, bodyH, 4, Color::White);
+    renderer.drawRoundedRect(card.x, bodyY, card.width, bodyH, 1, 4, true);
+    // Erase the top border inside the tab-to-body join so the folder reads as one unified silhouette
+    renderer.fillRect(card.x + 1, bodyY, std::max(0, tabW - 2), 2, false);
+    const std::string num = books < 0 ? "…"
+                                      : std::to_string(std::min(books, FileBrowserModel::MAX_COUNTED_BOOKS)) +
+                                            (books > FileBrowserModel::MAX_COUNTED_BOOKS ? "+" : "");
+    const char* noun = books == 1 ? tr(STR_BOOK_SINGULAR) : tr(STR_BOOK_PLURAL);
+    const int numH = renderer.getLineHeight(UI_12_FONT_ID);
+    const int nounH = renderer.getLineHeight(FIT_SMALL_FONT_ID);
+    constexpr int nounGap = 4;
+    const int textY = bodyY + (bodyH - numH - (books >= 0 ? nounH + nounGap : 0)) / 2;
+    const int numW = renderer.getTextWidth(UI_12_FONT_ID, num.c_str(), EpdFontFamily::BOLD);
+    renderer.drawText(UI_12_FONT_ID, card.x + (card.width - numW) / 2, textY, num.c_str(), true, EpdFontFamily::BOLD);
+    if (books >= 0) {
+      const int nounW = renderer.getTextWidth(FIT_SMALL_FONT_ID, noun);
+      renderer.drawText(FIT_SMALL_FONT_ID, card.x + (card.width - nounW) / 2, textY + numH + nounGap, noun, true);
+    }
+    return;
+  }
+#endif
   constexpr int line = 3;
   const int tabW = card.width * 2 / 5;
   const int tabH = std::max(12, card.height / 14);
@@ -687,7 +798,7 @@ bool FileBrowserActivity::handleCustomInput() {
       // Recent, New and the author list are one list each, with nowhere to go up to: Back, short or
       // long, is Home.
       const Mode mode = model.getMode();
-      if (mode == Mode::Recents || mode == Mode::Added || model.atAuthorList()) {
+      if (mode == Mode::Recents || mode == Mode::Added || mode == Mode::AllBooks || model.atAuthorList()) {
         onGoHome();
         return true;
       }
@@ -1057,14 +1168,42 @@ void FileBrowserActivity::materializeListWindow() {
     if (!windowSubtitles[offset].empty()) windowItems[offset].subtitle = windowSubtitles[offset].c_str();
     if (!windowValues[offset].empty()) windowItems[offset].value = windowValues[offset].c_str();
     windowItems[offset].actionValue = static_cast<int16_t>(index);
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+    if (libraryTabs() && !entry.empty()) {
+      if (entry.back() == '/') {
+        windowItems[offset].icon = model.atAuthorList() ? MetalioNavIcons::authors : MetalioNavIcons::folder;
+      } else {
+        switch (UITheme::getFileIcon(entry)) {
+          case UIIcon::Text: windowItems[offset].icon = MetalioNavIcons::textFile; break;
+          case UIIcon::Image: windowItems[offset].icon = MetalioNavIcons::imageFile; break;
+          case UIIcon::Book: windowItems[offset].icon = MetalioNavIcons::book; break;
+          default: windowItems[offset].icon = MetalioNavIcons::file; break;
+        }
+      }
+    }
+#endif
   }
 }
 
 void FileBrowserActivity::buildScreen(UiScreen& screen) {
   if (libraryTabs()) {
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+    const Rect header = UITheme::getHeaderRect(renderer, true, true);
+    const Rect body = UITheme::getBodyRect(renderer, true, true, indexingSubtitle());
+    const auto top = static_cast<int16_t>(header.y + header.height);
+    MetalioSettingsStyle::drawCanvas(screen.target(), screen.frame().screen(), top);
+    screen.setContentMarginFromScreen({top, 0,
+        static_cast<int16_t>(renderer.getScreenHeight() - body.y - body.height), 0});
+    screen.spacer(kLibraryTabTopGap);
+    composeLibraryTabBar(screen);
+    screen.spacer(kLibraryToolbarTopGap);
+    composeLibraryViewSwitch(screen);
+    screen.spacer(kLibraryGap);
+#else
     layoutListArea(screen, 0, 0, /*spacer=*/false, indexingSubtitle());
     composeLibraryTabBar(screen);
     screen.spacer(static_cast<int16_t>(UITheme::getInstance().getMetrics().verticalSpacing));
+#endif
   } else {
     layoutListArea(screen, 0, 0, /*spacer=*/true, indexingSubtitle());
   }
@@ -1073,7 +1212,7 @@ void FileBrowserActivity::buildScreen(UiScreen& screen) {
     fui::TextAreaProps empty;
     // New and Authors are empty until the first build publishes: say that one is under way.
     const Mode mode = model.getMode();
-    const bool fromIndex = mode == Mode::Added || mode == Mode::Authors;
+    const bool fromIndex = FileBrowserModel::usesBookIndex(mode);
     if (mode == Mode::PickFirmware) {
       empty.text = tr(STR_NO_BIN_FILES);
     } else if (mode == Mode::Recents) {
@@ -1095,6 +1234,14 @@ void FileBrowserActivity::buildScreen(UiScreen& screen) {
   if (coversView()) return;
 
   auto props = listProps(screen);
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  if (libraryTabs()) {
+    const bool details = detailsView();
+    MetalioSettingsStyle::applyEditorialList(props, details ? 82 : MetalioStyle::rowHeight);
+    props.rowInset = MetalioStyle::sideInset;
+    props.iconSize = MetalioNavIcons::iconSize;
+  }
+#endif
   if (rowsTakeLongPress()) props.inputMask |= freeink::ui::InputLongPress;
   props.count = static_cast<uint16_t>(listCount());
   // A filename may wrap; a Details row is a title over a subtitle at a fixed two-line height.
@@ -1148,7 +1295,7 @@ void FileBrowserActivity::drawFooter() {
   // Only the Library leaves to Home, from a tab's top level; the other browsers were opened from
   // somewhere and go back there.
   const Mode mode = model.getMode();
-  bool leavesHome = mode == Mode::Recents || mode == Mode::Added;
+  bool leavesHome = mode == Mode::Recents || mode == Mode::Added || mode == Mode::AllBooks;
   if (mode == Mode::Books) leavesHome = model.path() == "/";
   if (mode == Mode::Authors) leavesHome = model.atAuthorList();
   const char* backLabel = leavesHome ? tr(STR_HOME) : tr(STR_BACK);
@@ -1582,16 +1729,10 @@ void FileBrowserActivity::handleContextMenuAction(int action, const std::string&
     // Recent, New and Authors offer only their view and the extensions toggle: no sort (each has its
     // own order) and no hidden files (they list books, wherever they are). Each keeps its own view.
     const Mode mode = model.getMode();
-    if (mode == Mode::Recents || mode == Mode::Added || mode == Mode::Authors) {
-      uint8_t& view = mode == Mode::Recents ? APP_STATE.recentBooksView
-                      : mode == Mode::Added ? APP_STATE.addedBooksView
-                                            : APP_STATE.authorsView;
-      view = menuRes->browserView;
-      APP_STATE.saveToFile();
+    if (mode == Mode::Recents || FileBrowserModel::usesBookIndex(mode)) {
       SETTINGS.showFileExtensions = menuRes->showFileExtensions;
       SETTINGS.saveToFile();
-      bookRows.clear();
-      resetNavigation(nav.selected);
+      setLibraryView(menuRes->browserView);
       requestUpdate();
       return;
     }
@@ -1794,7 +1935,7 @@ void FileBrowserActivity::doDeleteCache(const std::string& fullPath, const std::
 void FileBrowserActivity::doRemove(const std::string& fullPath, const std::string& entry, bool isDirectory) {
   // A book's sidecars go with it from the Library's lists; All files removes the one file it shows.
   const Mode mode = model.getMode();
-  const bool withSidecars = !isDirectory && (mode == Mode::Books || mode == Mode::Added || mode == Mode::Authors);
+  const bool withSidecars = !isDirectory && (mode == Mode::Books || FileBrowserModel::usesBookIndex(mode));
   const char* question =
       isDirectory && folderHasEntries(fullPath) ? tr(STR_DELETE_FOLDER_QUESTION) : tr(STR_DELETE_QUESTION);
   startActivityForResult(std::make_unique<ConfirmationActivity>(renderer, mappedInput, question, utf8NfcNorm(entry)),
@@ -1844,7 +1985,7 @@ int FileBrowserActivity::listCount() const {
 }
 
 void FileBrowserActivity::startLibraryBuildIfStale() {
-  if (model.getMode() != Mode::Added && model.getMode() != Mode::Authors) return;
+  if (!FileBrowserModel::usesBookIndex(model.getMode())) return;
   if (libraryBuilder || !LibraryFreshness::stale(model.index())) return;
   startLibraryBuild(/*resolveAll=*/false);
 }
@@ -1878,7 +2019,7 @@ void FileBrowserActivity::startLibraryBuild(const bool resolveAll) {
 // other user -- is stopped first; and the model's index is let go before a publish replaces it.
 bool FileBrowserActivity::stepLibraryBuild() {
   // Only New and Authors build: the other tabs keep their rows, and the build waits for them.
-  if (!libraryBuilder || (model.getMode() != Mode::Added && model.getMode() != Mode::Authors)) return false;
+  if (!libraryBuilder || !FileBrowserModel::usesBookIndex(model.getMode())) return false;
   if (renderer.isComposingFrame() || mappedInput.hasPendingInput()) return true;
   if (libraryBuilder->needsArena()) {
     coverLoader->reset();
@@ -1950,6 +2091,8 @@ FileBrowserActivity::Mode FileBrowserActivity::modeFor(const LibraryTab tab) {
       return Mode::Added;
     case LibraryTab::Authors:
       return Mode::Authors;
+    case LibraryTab::AllBooks:
+      return Mode::AllBooks;
     default:
       return Mode::Books;
   }
@@ -1957,7 +2100,7 @@ FileBrowserActivity::Mode FileBrowserActivity::modeFor(const LibraryTab tab) {
 
 bool FileBrowserActivity::libraryTabs() const {
   const Mode mode = model.getMode();
-  return mode == Mode::Books || mode == Mode::Recents || mode == Mode::Added || mode == Mode::Authors;
+  return mode == Mode::Books || mode == Mode::Recents || FileBrowserModel::usesBookIndex(mode);
 }
 
 LibraryTab FileBrowserActivity::currentTab() const {
@@ -1968,6 +2111,8 @@ LibraryTab FileBrowserActivity::currentTab() const {
       return LibraryTab::New;
     case Mode::Authors:
       return LibraryTab::Authors;
+    case Mode::AllBooks:
+      return LibraryTab::AllBooks;
     default:
       return LibraryTab::Books;
   }
@@ -2007,6 +2152,23 @@ void FileBrowserActivity::showLibraryTab(const LibraryTab tab) {
 }
 
 void FileBrowserActivity::composeLibraryTabBar(UiScreen& screen) {
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  constexpr LibraryTab order[] = {LibraryTab::Books, LibraryTab::AllBooks, LibraryTab::Recent,
+                                  LibraryTab::New, LibraryTab::Authors};
+  constexpr StrId labels[] = {StrId::STR_EFLOWER_FOLDERS, StrId::STR_EFLOWER_ALL_BOOKS,
+                              StrId::STR_TAB_RECENT, StrId::STR_TAB_NEW, StrId::STR_TAB_AUTHORS};
+  constexpr fui::BitmapRef glyphs[] = {MetalioNavIcons::folder, MetalioNavIcons::library, MetalioNavIcons::recent,
+                                      MetalioNavIcons::newBooks, MetalioNavIcons::authors};
+  fui::TabItem tabs[LIBRARY_TAB_COUNT]{};
+  for (uint8_t slot = 0; slot < LIBRARY_TAB_COUNT; ++slot) {
+    tabs[slot].label = I18N.get(labels[slot]);
+    tabs[slot].icon = glyphs[slot];
+    tabs[slot].value = static_cast<int16_t>(order[slot]);
+    tabs[slot].selected = order[slot] == currentTab();
+  }
+  const auto props = ListTabBar::props(screen, tabs, LIBRARY_TAB_COUNT, ACTION_USER, false);
+  ListTabBar::drawMetalio(screen, screen.takeTop(kLibraryTabsHeight).inset({0, MetalioStyle::sideInset, 0, MetalioStyle::sideInset}), props);
+#else
   static constexpr StrId kLabels[LIBRARY_TAB_COUNT] = {StrId::STR_TAB_BOOKS, StrId::STR_TAB_RECENT, StrId::STR_TAB_NEW,
                                                        StrId::STR_TAB_AUTHORS};
   fui::TabItem tabs[LIBRARY_TAB_COUNT]{};
@@ -2018,6 +2180,87 @@ void FileBrowserActivity::composeLibraryTabBar(UiScreen& screen) {
   // Never focused: the browser keeps its own keys, and a long Up/Down or a tap is how a tab changes.
   const auto props = ListTabBar::props(screen, tabs, LIBRARY_TAB_COUNT, ACTION_USER, /*barFocused=*/false);
   fui::tabBar(screen.frame(), screen.takeTop(ListTabBar::HEIGHT), props);
+#endif
+}
+
+void FileBrowserActivity::composeLibraryViewSwitch(UiScreen& screen) {
+  const auto band = screen.takeTop(kLibraryViewHeight).inset({0, MetalioStyle::sideInset, 0, MetalioStyle::sideInset});
+  auto& target = screen.target();
+  const int count = listCount();
+  const std::string countText =
+      std::to_string(count) + " " + I18N.get(count == 1 ? StrId::STR_BOOK_SINGULAR : StrId::STR_BOOK_PLURAL);
+
+  constexpr int16_t segW = 264;
+  constexpr int16_t segH = 42;
+  const fui::Rect segTrack{static_cast<int16_t>(band.right() - segW),
+                           static_cast<int16_t>(band.y + (band.height - segH) / 2), segW, segH};
+
+  auto countStyle = screen.theme().smallText;
+  countStyle.bold = false;
+  countStyle.color = fui::Color::Black;
+  countStyle.align = fui::TextAlign::Left;
+  target.text({band.x, band.y, static_cast<int16_t>(std::max<int>(0, segTrack.x - band.x - 12)), band.height},
+              countText.c_str(), countStyle);
+
+  target.fill(segTrack, MetalioStyle::paper, 8);
+  target.stroke(segTrack, MetalioStyle::ink, 1, 8);
+
+  const auto inner = segTrack.inset(fui::Insets{3, 3, 3, 3});
+  const int16_t halfW = static_cast<int16_t>(inner.width / 2);
+  const bool grid = coversView();
+  const fui::BitmapRef icons[2] = {MetalioNavIcons::listView, MetalioNavIcons::gridView};
+  const char* labels[2] = {tr(STR_EFLOWER_LIST_VIEW), tr(STR_EFLOWER_GRID_VIEW)};
+  const uint8_t values[2] = {CrossPointSettings::BROWSER_VIEW_DETAILS, CrossPointSettings::BROWSER_VIEW_COVERS};
+
+  for (int i = 0; i < 2; ++i) {
+    const bool active = (i == 1) == grid;
+    const int16_t sx = static_cast<int16_t>(inner.x + i * halfW);
+    const int16_t sw = i == 0 ? halfW : static_cast<int16_t>(inner.right() - sx);
+    const fui::Rect seg{sx, inner.y, sw, inner.height};
+    screen.frame().hit({sx, band.y, sw, band.height}, ACTION_USER + 1, values[i], fui::InputTouch,
+                       active ? fui::StateSelected : fui::StateNormal);
+    if (active) {
+      target.fill(seg, MetalioStyle::ink, 6);
+    }
+    const auto fg = active ? MetalioStyle::paper : MetalioStyle::ink;
+    auto textStyle = screen.theme().smallText;
+    textStyle.font = fui::GfxRendererTarget::FONT_LABEL;
+    textStyle.bold = active;
+    textStyle.color = active ? fui::Color::White : fui::Color::Black;
+    textStyle.inverted = active;
+    textStyle.align = fui::TextAlign::Left;
+    textStyle.maxLines = 1;
+    const int16_t iconW = MetalioNavIcons::iconSizeSm;
+    constexpr int16_t gap = 8;
+    const int16_t maxTextW = static_cast<int16_t>(std::max<int>(0, seg.width - iconW - gap - 12));
+    const int16_t textW = std::min(target.measureText(textStyle.font, labels[i], textStyle).width, maxTextW);
+    const int16_t contentW = static_cast<int16_t>(iconW + gap + textW);
+    const int16_t left = static_cast<int16_t>(seg.x + (seg.width - contentW) / 2);
+    target.bitmap({left, seg.y, iconW, seg.height}, icons[i], fui::BitmapMode::Center, fg);
+    target.text({static_cast<int16_t>(left + iconW + gap), seg.y, textW, seg.height}, labels[i], textStyle);
+  }
+}
+
+void FileBrowserActivity::setLibraryView(const uint8_t view) {
+  if (view >= CrossPointSettings::FILE_BROWSER_VIEW_COUNT || !libraryTabs()) return;
+  const auto mode = model.getMode();
+  app.clearTapFlash();
+  {
+    RenderLock lock(*this);
+    switch (mode) {
+      case Mode::Books: SETTINGS.fileBrowserView = view; break;
+      case Mode::Recents: APP_STATE.recentBooksView = view; break;
+      case Mode::Added: APP_STATE.addedBooksView = view; break;
+      case Mode::Authors: APP_STATE.authorsView = view; break;
+      case Mode::AllBooks: APP_STATE.allBooksView = view; break;
+      default: return;
+    }
+    bookRows.clear();
+    resetNavigation(nav.selected);
+  }
+  if (mode == Mode::Books) SETTINGS.saveToFile();
+  else APP_STATE.saveToFile();
+  requestUpdate();
 }
 
 FileBrowserActivity::RowKey FileBrowserActivity::selectedRowKey() {

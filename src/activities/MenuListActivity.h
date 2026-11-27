@@ -110,6 +110,7 @@ class MenuListActivity : public UiListActivity {
   int listCount() const override { return static_cast<int>(menuItems.size()); }
   void buildScreen(UiScreen& screen) override;
   void activateIndex(int index) override;
+  bool activatesOnFirstTap(int index) const override;
   void onBackButton() override { onBackPressed(); }
 
   // Separators are not rows the selection can rest on.

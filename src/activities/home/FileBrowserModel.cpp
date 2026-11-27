@@ -133,6 +133,13 @@ void FileBrowserModel::load() {
     loadAuthors();
     return;
   }
+  if (mode == Mode::AllBooks) {
+    clearDeepSearch();
+    deepRoot = "/";
+    if (!bookIndex.isOpen()) bookIndex.open(library::INDEX_PATH);
+    rebuildMatches();
+    return;
+  }
 
   // The enumeration below and the SD index's own scan both go through acceptForBooks.
   std::optional<EmptyFolderCheck> emptyFolders;
@@ -248,6 +255,9 @@ void FileBrowserModel::releaseRamListing() {
 
 bool FileBrowserModel::acceptForBooks(const char* name, const bool isDir) {
   if (!isBookListableName(name)) return false;
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  if (!emptyFolderParent.empty() && FirmwareFiles::isEntry(emptyFolderParent, name, isDir)) return false;
+#endif
   // Every folder is worth descending into -- but a Books folder being listed leaves out the ones with
   // no book below them. The SD index applies this to its staleness scan too, so a folder that gains
   // a book changes the index's signature and comes back.
@@ -448,9 +458,16 @@ bool FileBrowserModel::openIndex() {
   return true;
 }
 
-size_t FileBrowserModel::unfilteredEntryCount() const { return fileIndex ? fileIndex->totalCount() : files.size(); }
+size_t FileBrowserModel::unfilteredEntryCount() const {
+  if (mode == Mode::AllBooks) return bookIndex.isOpen() ? bookIndex.header().bookCount : 0;
+  return fileIndex ? fileIndex->totalCount() : files.size();
+}
 
 size_t FileBrowserModel::entryCount() const {
+  if (mode == Mode::AllBooks) {
+    if (deepSearch) return deepResults.size();
+    return isFiltered() ? matches.size() : unfilteredEntryCount();
+  }
   if (mode == Mode::Authors) return atAuthorList() ? bookIndex.header().authorCount : authorBooks.size();
   if (streamsRecents()) return recentCount;
   if (listsPaths()) return deepResults.size();
@@ -467,6 +484,10 @@ bool FileBrowserModel::indexEntryAt(const size_t displayIndex, FileIndex::Entry&
 // directory. For the in-RAM backend `files` already stores this form; for the SD
 // index we reconstruct it from the Entry. Out-of-range / index-read failure → "".
 std::string FileBrowserModel::entryName(const size_t displayIndex) {
+  if (mode == Mode::AllBooks && !deepSearch) {
+    if (isFiltered() && displayIndex >= matches.size()) return "";
+    return backendEntryName(isFiltered() ? matches[displayIndex] : displayIndex);
+  }
   if (mode == Mode::Authors) return atAuthorList() ? authorRowName(displayIndex) : authorBookName(displayIndex);
   if (streamsRecents()) {
     if (!ensureRecentRow(displayIndex)) return "";
@@ -484,6 +505,17 @@ std::string FileBrowserModel::entryName(const size_t displayIndex) {
 }
 
 std::string FileBrowserModel::backendEntryName(const size_t displayIndex) {
+  if (mode == Mode::AllBooks) {
+    uint16_t recordIndex = 0;
+    library::BookRecord book{};
+    std::string path;
+    if (displayIndex < unfilteredEntryCount() && bookIndex.authorBook(displayIndex, recordIndex) &&
+        bookIndex.book(recordIndex, book) && bookIndex.blobString(book.pathOff, path) &&
+        path.size() > 1 && path.front() == '/') {
+      return path.substr(1);
+    }
+    return "";
+  }
   FileIndex::Entry e;
   if (indexEntryAt(displayIndex, e)) {
     std::string name(e.name);
@@ -495,7 +527,7 @@ std::string FileBrowserModel::backendEntryName(const size_t displayIndex) {
 }
 
 size_t FileBrowserModel::findEntry(const std::string& name) {
-  if (mode == Mode::Authors) {
+  if (mode == Mode::Authors || mode == Mode::AllBooks) {
     const size_t count = entryCount();
     for (size_t i = 0; i < count; i++)
       if (entryName(i) == name) return i;

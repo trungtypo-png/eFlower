@@ -59,7 +59,8 @@ ListRowTap::Result UiListActivity::selectListRow(const int index) {
 
 void UiListActivity::onRowAction(const int index) {
   const auto result = listTapActivation.applyPreference(
-      index, selectListRow(index), SETTINGS.touchListActivation == CrossPointSettings::TOUCH_LIST_ACTIVATE_IMMEDIATELY);
+      index, selectListRow(index),
+      activatesOnFirstTap(index) || SETTINGS.touchListActivation == CrossPointSettings::TOUCH_LIST_ACTIVATE_IMMEDIATELY);
   if (result == ListRowTap::Result::Rejected) return;
   if (result == ListRowTap::Result::Selected) {
     moveSelectionTo(index);

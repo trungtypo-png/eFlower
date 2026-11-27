@@ -27,6 +27,10 @@
 #include "components/icons/folder24.h"
 #include "components/icons/image24.h"
 #include "components/icons/library.h"
+#include "components/icons/metalioLegacyIcons.h"
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+#include "components/themes/MetalioDashboard.h"
+#endif
 #include "components/icons/recent.h"
 #include "components/icons/settings2.h"
 #include "components/icons/stats.h"
@@ -92,6 +96,24 @@ void drawLyraBatteryIcon(const GfxRenderer& renderer, int x, int y, int battWidt
 }  // namespace
 
 const uint8_t* LyraTheme::iconForName(UIIcon icon, int size) {
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  namespace icons = MetalioNavIcons;
+  switch (icon) {
+    case UIIcon::Folder: return icons::legacy<icons::folder>(size);
+    case UIIcon::Text: return icons::legacy<icons::textFile>(size);
+    case UIIcon::Image: return icons::legacy<icons::imageFile>(size);
+    case UIIcon::Book: return icons::legacy<icons::book>(size);
+    case UIIcon::File: return icons::legacy<icons::file>(size);
+    case UIIcon::Weather: return icons::legacy<icons::weather>(size);
+    case UIIcon::Recent: return icons::legacy<icons::recent>(size);
+    case UIIcon::Stats: return icons::legacy<icons::stats>(size);
+    case UIIcon::Ellipsis: return icons::legacy<icons::more>(size);
+    case UIIcon::Settings: return icons::legacy<icons::system>(size);
+    case UIIcon::Transfer: return icons::legacy<icons::transfer>(size);
+    case UIIcon::Library: return icons::legacy<icons::library>(size);
+  }
+  return nullptr;
+#else
   if (size == 24) {
     switch (icon) {
       case UIIcon::Folder:
@@ -134,6 +156,7 @@ const uint8_t* LyraTheme::iconForName(UIIcon icon, int size) {
     }
   }
   return nullptr;
+#endif
 }
 
 // Reads the overall progress percent for a recent book. Delegates to
@@ -160,18 +183,22 @@ void LyraTheme::drawBatteryRight(const GfxRenderer& renderer, Rect rect, const b
   // Right aligned: percentage on left, icon on right (UI headers)
   const uint16_t percentage = powerManager.getBatteryPercentage();
 
+  const int spacing = BoardConfig::isMetalioEInk4Plus() ? 10 : BaseTheme::batteryPercentSpacing;
+  const auto textHeight = renderer.getTextHeight(SMALL_FONT_ID);
   if (showPercentage) {
     const auto percentageText = std::to_string(percentage) + "%";
     const int textWidth = renderer.getTextWidth(SMALL_FONT_ID, percentageText.c_str());
     // Clear the area where we're going to draw the text to prevent ghosting
-    const auto textHeight = renderer.getTextHeight(SMALL_FONT_ID);
-    renderer.fillRect(rect.x - textWidth - BaseTheme::batteryPercentSpacing, rect.y, textWidth, textHeight, false);
+    renderer.fillRect(rect.x - textWidth - spacing, rect.y, textWidth, textHeight, false);
     // Draw text to the left of the icon
-    renderer.drawText(SMALL_FONT_ID, rect.x - textWidth - BaseTheme::batteryPercentSpacing, rect.y,
+    renderer.drawText(SMALL_FONT_ID, rect.x - textWidth - spacing, rect.y,
                       percentageText.c_str());
   }
 
-  drawLyraBatteryIcon(renderer, rect.x, rect.y + 6, LyraMetrics::values.batteryWidth, rect.height, percentage);
+  const int iconY = BoardConfig::isMetalioEInk4Plus()
+                        ? rect.y + std::max(0, (textHeight - rect.height) / 2)
+                        : rect.y + 6;
+  drawLyraBatteryIcon(renderer, rect.x, iconY, LyraMetrics::values.batteryWidth, rect.height, percentage);
 }
 
 void LyraTheme::drawHeader(const GfxRenderer& renderer, Rect rect, const char* title, const char* subtitle) const {
@@ -180,7 +207,8 @@ void LyraTheme::drawHeader(const GfxRenderer& renderer, Rect rect, const char* t
   const bool showBatteryPercentage =
       SETTINGS.hideBatteryPercentage != CrossPointSettings::HIDE_BATTERY_PERCENTAGE::HIDE_ALWAYS;
   // Position icon at right edge, drawBatteryRight will place text to the left
-  const int batteryX = rect.x + rect.width - 12 - LyraMetrics::values.batteryWidth;
+  const int sidePad = BoardConfig::isMetalioEInk4Plus() ? 24 : LyraMetrics::values.contentSidePadding;
+  const int batteryX = rect.x + rect.width - (BoardConfig::isMetalioEInk4Plus() ? sidePad : 12) - LyraMetrics::values.batteryWidth;
   drawBatteryRight(renderer,
                    Rect{batteryX, rect.y + 5, LyraMetrics::values.batteryWidth, LyraMetrics::values.batteryHeight},
                    showBatteryPercentage);
@@ -189,7 +217,7 @@ void LyraTheme::drawHeader(const GfxRenderer& renderer, Rect rect, const char* t
   if (SETTINGS.useClock) {
     char clockStr[16];
     HalClock::formatTime(clockStr, sizeof(clockStr), !SETTINGS.clockFormat12h);
-    renderer.drawText(SMALL_FONT_ID, rect.x + LyraMetrics::values.contentSidePadding, rect.y + 5, clockStr);
+    renderer.drawText(SMALL_FONT_ID, rect.x + sidePad, rect.y + 5, clockStr);
   }
 
   int maxTitleWidth = title != nullptr ? renderer.getTextWidth(UI_12_FONT_ID, title, EpdFontFamily::BOLD) : 0;
@@ -197,7 +225,7 @@ void LyraTheme::drawHeader(const GfxRenderer& renderer, Rect rect, const char* t
       subtitle != nullptr ? renderer.getTextWidth(SMALL_FONT_ID, subtitle, EpdFontFamily::REGULAR) : 0;
 
   // Available space is the distance between the side paddings, and a with side padding between title and subtitle.
-  const int availableSpace = rect.width - LyraMetrics::values.contentSidePadding * 3;
+  const int availableSpace = rect.width - sidePad * 3;
 
   if (maxTitleWidth + maxSubtitleWidth > availableSpace) {
     if ((maxTitleWidth > availableSpace / 2) && (maxSubtitleWidth > availableSpace / 2)) {
@@ -214,20 +242,36 @@ void LyraTheme::drawHeader(const GfxRenderer& renderer, Rect rect, const char* t
     }
   }
 
+  const int bandTop = rect.y + LyraMetrics::values.batteryBarHeight;
+  const int bandH = std::max(0, rect.height - LyraMetrics::values.batteryBarHeight);
   if (title) {
-    auto truncatedTitle = renderer.truncatedText(UI_12_FONT_ID, title, maxTitleWidth, EpdFontFamily::BOLD);
-    renderer.drawText(UI_12_FONT_ID, rect.x + LyraMetrics::values.contentSidePadding,
-                      rect.y + LyraMetrics::values.batteryBarHeight + 3, truncatedTitle.c_str(), true,
-                      EpdFontFamily::BOLD);
-    renderer.drawLine(rect.x, rect.y + rect.height - 3, rect.x + rect.width - 1, rect.y + rect.height - 3, 3, true);
+    const int titleH = renderer.getTextHeight(UI_12_FONT_ID);
+    const int titleY = BoardConfig::isMetalioEInk4Plus()
+                           ? bandTop + std::max(0, (bandH - titleH) / 2)
+                           : bandTop + 3;
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+    if (BoardConfig::isMetalioEInk4Plus()) {
+      MetalioDashboard::drawEditorialTitle(renderer, rect.x + sidePad, titleY, title, maxTitleWidth);
+    } else
+#endif
+    {
+      auto truncatedTitle = renderer.truncatedText(UI_12_FONT_ID, title, maxTitleWidth, EpdFontFamily::BOLD);
+      renderer.drawText(UI_12_FONT_ID, rect.x + sidePad, titleY, truncatedTitle.c_str(), true, EpdFontFamily::BOLD);
+    }
+    renderer.drawLine(rect.x, rect.y + rect.height - 1, rect.x + rect.width - 1, rect.y + rect.height - 1,
+                      BoardConfig::isMetalioEInk4Plus() ? 1 : 3, true);
   }
 
   if (subtitle) {
     auto truncatedSubtitle = renderer.truncatedText(SMALL_FONT_ID, subtitle, maxSubtitleWidth, EpdFontFamily::REGULAR);
     int truncatedSubtitleWidth = renderer.getTextWidth(SMALL_FONT_ID, truncatedSubtitle.c_str());
+    const int subH = renderer.getTextHeight(SMALL_FONT_ID);
+    const int subY = BoardConfig::isMetalioEInk4Plus()
+                         ? bandTop + std::max(0, (bandH - subH) / 2)
+                         : bandTop + 10;
     renderer.drawText(SMALL_FONT_ID,
-                      rect.x + rect.width - LyraMetrics::values.contentSidePadding - truncatedSubtitleWidth,
-                      rect.y + LyraMetrics::values.batteryBarHeight + 10, truncatedSubtitle.c_str(), true);
+                      rect.x + rect.width - sidePad - truncatedSubtitleWidth,
+                      subY, truncatedSubtitle.c_str(), true);
   }
 }
 
@@ -671,7 +715,8 @@ void LyraTheme::drawRecentBookCover(GfxRenderer& renderer, Rect rect, const std:
           // No cover at all — render empty cover placeholder
           renderer.fillRect(tileX + hPaddingInSelection, tileY + hPaddingInSelection + (coverHeight / 3), coverWidth,
                             2 * coverHeight / 3, true);
-          renderer.drawIcon(CoverIcon, tileX + hPaddingInSelection + 24, tileY + hPaddingInSelection + 24, 32, 32);
+          const auto* coverIcon = FREEINK_DEVICE_METALIO_EINK4_PLUS ? iconForName(UIIcon::Book, 32) : CoverIcon;
+          renderer.drawIcon(coverIcon, tileX + hPaddingInSelection + 24, tileY + hPaddingInSelection + 24, 32, 32);
         }
       }
 

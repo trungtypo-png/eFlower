@@ -8,6 +8,11 @@
 #include <cstdio>
 
 #include "ReaderLayoutSheet.h"
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+#include "activities/ListTabBar.h"
+#include "components/icons/metalioNav.h"
+#include "components/themes/MetalioStyle.h"
+#endif
 #include "components/icons/readerBarIcons.h"
 #if FREEINK_DEVICE_METALIO_EINK4_PLUS
 #include "components/icons/readerBarIcons56.h"
@@ -66,9 +71,25 @@ enum class Button : uint8_t {
   TtsSpeed,
   TtsEmotion,
   TtsPrefetch,
+  Dismiss,
+  Font,
+  ThisBook,
+  Align,
+  Rotate,
+  More,
+  Footnotes,
+  Dictionary,
+  AutoTurn,
+  ReadingStats,
+  StepDown,
+  StepUp = StepDown + 4,
 };
 
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+enum class Tab : uint8_t { Progress, Navigation, Layout, Orientation, More, Count };
+#else
 enum class Tab : uint8_t { Navigation, Progress, Layout, Orientation, More, Count };
+#endif
 constexpr uint8_t kTabCount = static_cast<uint8_t>(Tab::Count);
 
 // What the keys' cursor rests on. None on a touch board until a key moves it: a cursor nobody asked for would only say
@@ -90,13 +111,15 @@ enum class Focus : uint8_t {
 };
 
 // The panel open above the tab bar.
-enum class Panel : uint8_t { None, Progress, Layout, Navigation, Orientation };
+enum class Panel : uint8_t { None, Progress, Layout, Navigation, Orientation, Tools };
 
 // One row of the Navigation or Orientation list. `marked`: the orientation the book is read in.
 struct ListRow {
   const char* label = nullptr;
   Button button = Button::Chapters;
   bool marked = false;
+  const char* value = nullptr;
+  Button decrement = Button::Dismiss;
 };
 constexpr uint8_t kMaxListRows = 6;
 
@@ -205,6 +228,9 @@ inline uint8_t listColumns(const Model& model, const Metrics& metrics, const int
 
 // The open panel's height above the tab bar.
 inline int16_t panelHeight(const Model& model, const Metrics& metrics, const int16_t screenHeight) {
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  return listHeight(metrics, listRows(model.listCount, listColumns(model, metrics, screenHeight)));
+#else
   switch (model.panel) {
     case Panel::None:
       return 0;
@@ -216,9 +242,11 @@ inline int16_t panelHeight(const Model& model, const Metrics& metrics, const int
       return ReaderLayoutSheet::height(metrics.sheet);
     case Panel::Navigation:
     case Panel::Orientation:
+    case Panel::Tools:
       return listHeight(metrics, listRows(model.listCount, listColumns(model, metrics, screenHeight)));
   }
   return 0;
+#endif
 }
 
 // The panel and the tab bar under it fit the screen at all, the top bar given up if need be. A screen they do not fit
@@ -248,6 +276,7 @@ inline int16_t bottomHeight(const Model& model, const Metrics& metrics, const in
 
 // The top bar, or nothing while the Layout sheet covers the page.
 inline fui::Rect topRect(const fui::Rect& area, const Model& model, const Metrics& metrics) {
+  if (metrics.topBar == 0) return fui::Rect{area.x, area.y, area.width, 0};
   if (coversPage(model, metrics, area.height)) return fui::Rect{area.x, area.y, area.width, 0};
   return fui::Rect{area.x, area.y, area.width, metrics.topBar};
 }
@@ -337,6 +366,90 @@ void build(ScreenT& screen, const Model& model, const Metrics& metrics, const fu
   const fui::Paint white = fui::Paint::solid(fui::Color::White);
   const fui::Paint black = fui::Paint::solid(fui::Color::Black);
 
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  const auto bottom = bottomRect(area, model, metrics);
+  // Clear the page under it to keep book text out of the dock.
+  target.fill(bottom, MetalioStyle::paper, 20, fui::CornersTop);
+  target.stroke(bottom, MetalioStyle::ink, 2, 20, fui::CornersTop);
+  target.fill(fui::Rect{static_cast<int16_t>(bottom.x + (bottom.width - 44) / 2),
+                        static_cast<int16_t>(bottom.y + 8), 44, 4},
+              MetalioStyle::ink, 2);
+
+  const auto dock = fui::Rect{bottom.x, static_cast<int16_t>(bottom.bottom() - metrics.tabBar), bottom.width,
+                             static_cast<int16_t>(metrics.tabBar - 12)};
+  const auto tabRect = dock.inset(fui::Insets{4, 80, 4, MetalioStyle::sideInset});
+  ListTabBar::drawMetalio(screen, tabRect, tabs);
+  const fui::Rect dismiss{static_cast<int16_t>(tabRect.right() + 8), tabRect.y, 56, tabRect.height};
+  screen.frame().hit(dismiss, ACTION_BAR, static_cast<int16_t>(Button::Dismiss), fui::InputTouch);
+  target.fill(dismiss, MetalioStyle::paper, MetalioStyle::cardRadius);
+  target.stroke(dismiss, MetalioStyle::ink, 1, MetalioStyle::cardRadius);
+  target.bitmap(dismiss, MetalioNavIcons::closeSm, fui::BitmapMode::Center, black);
+
+  const auto panel = listRect(area, model, metrics);
+  const auto columns = listColumns(model, metrics, area.height);
+  const auto body = theme.bodyText;
+  for (uint8_t i = 0; i < model.listCount; ++i) {
+    const auto& row = model.list[i];
+    const auto cell = listCell(panel, metrics, theme, columns, i);
+    const bool focused = model.focus == Focus::List && model.listFocus == i;
+    const bool start = row.button == Button::Tts;
+    target.fill(cell, MetalioStyle::paper, 14);
+    target.stroke(cell, MetalioStyle::ink, focused ? 3 : 1, 14);
+    auto labelStyle = body;
+    labelStyle.bold = start || focused;
+    auto valueStyle = body;
+    valueStyle.align = fui::TextAlign::Right;
+    const bool isStepper = row.decrement != Button::Dismiss;
+    const bool hasChevron = !isStepper && !start && !row.value;
+    const int16_t rightSpace = isStepper ? 116 : (start ? 56 : (hasChevron ? 32 : 0));
+    const auto content = cell.inset(fui::Insets{0, static_cast<int16_t>(16 + rightSpace), 0, 16});
+    auto labelRect = content;
+    if (row.value) {
+      const auto valueWidth = std::min<int>(content.width / 2, target.measureText(body.font, row.value, body).width);
+      labelRect.width = static_cast<int16_t>(std::max<int>(0, content.width - valueWidth - 10));
+      target.text({static_cast<int16_t>(content.right() - valueWidth), content.y,
+                   static_cast<int16_t>(valueWidth), content.height}, row.value, valueStyle);
+    }
+    target.text(labelRect, row.label, labelStyle);
+    const auto hit = [&](const fui::Rect rect, const Button button) {
+      screen.frame().hit(rect, ACTION_BAR, static_cast<int16_t>(button), fui::InputTouch);
+    };
+    if (isStepper) {
+      auto sign = body;
+      sign.bold = true;
+      sign.align = fui::TextAlign::Center;
+      const int16_t btnW = 46;
+      const int16_t btnH = 40;
+      const int16_t btnY = static_cast<int16_t>(cell.y + (cell.height - btnH) / 2);
+      const int16_t startX = static_cast<int16_t>(cell.right() - 114);
+      const fui::Rect minus{startX, btnY, btnW, btnH};
+      const fui::Rect plus{static_cast<int16_t>(startX + btnW + 8), btnY, btnW, btnH};
+      target.fill(minus, MetalioStyle::paper, MetalioStyle::radiusSm);
+      target.stroke(minus, MetalioStyle::ink, 1, MetalioStyle::radiusSm);
+      target.fill(plus, MetalioStyle::paper, MetalioStyle::radiusSm);
+      target.stroke(plus, MetalioStyle::ink, 1, MetalioStyle::radiusSm);
+      target.text(minus, "–", sign);
+      target.text(plus, "+", sign);
+      hit({startX, cell.y, 50, cell.height}, row.decrement);
+      hit({static_cast<int16_t>(startX + 50), cell.y, 64, cell.height}, row.button);
+    } else {
+      hit(cell, row.button);
+      if (start) {
+        const fui::Rect circle{static_cast<int16_t>(cell.right() - 54),
+                               static_cast<int16_t>(cell.y + (cell.height - 42) / 2), 42, 42};
+        target.fill(circle, black, 21);
+        target.bitmap(circle, model.ttsActive ? MetalioNavIcons::stopSm : MetalioNavIcons::playSm,
+                      fui::BitmapMode::Center, white);
+      } else if (hasChevron) {
+        target.bitmap({static_cast<int16_t>(cell.right() - 36),
+                       static_cast<int16_t>(cell.y + (cell.height - MetalioNavIcons::iconSizeSm) / 2),
+                       MetalioNavIcons::iconSizeSm, MetalioNavIcons::iconSizeSm},
+                      MetalioNavIcons::chevron, fui::BitmapMode::Center, black);
+      }
+    }
+  }
+  return;
+#else
   // The top bar: the title, kept clear of the two square buttons at its ends, and the rule under it. Drawn as text and
   // a fill rather than through fui::header, whose battery and clock chrome would come along unused (2.5 KB on a C3).
   const fui::Rect top = topRect(area, model, metrics);
@@ -463,6 +576,7 @@ void build(ScreenT& screen, const Model& model, const Metrics& metrics, const fu
              model.focus == Focus::SyncPull);
   textButton(screen, fui::Rect{static_cast<int16_t>(left + width - half), y, half, metrics.button}, model.syncPushLabel,
              Button::SyncPush, model.focus == Focus::SyncPush);
+#endif
 }
 
 }  // namespace ReaderBarsLayout

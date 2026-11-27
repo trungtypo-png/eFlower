@@ -42,7 +42,10 @@ class FileBrowserModel {
   // Added lists the books added to the card most recently (the book index's New); Authors lists the
   // book index's authors and, once one is opened, that author's books. Both read the index that
   // LibraryBuilder keeps.
-  enum class Mode { Books, AllFiles, PickFirmware, PickFolder, Recents, Added, Authors };
+  enum class Mode { Books, AllFiles, PickFirmware, PickFolder, Recents, Added, Authors, AllBooks };
+  static constexpr bool usesBookIndex(Mode mode) {
+    return mode == Mode::Added || mode == Mode::Authors || mode == Mode::AllBooks;
+  }
 
   // Whether the reader can open this file: a book, or an image for the viewer. Listing is the
   // mode's business; this is what selecting a row can do with it.
@@ -133,7 +136,8 @@ class FileBrowserModel {
   // The rows are paths from all over the card -- a card-wide search, or Recents -- rather than
   // one folder's entries.
   [[nodiscard]] bool listsPaths() const {
-    return deepSearch || mode == Mode::Recents || mode == Mode::Added || (mode == Mode::Authors && openAuthorRow >= 0);
+    return deepSearch || mode == Mode::Recents || mode == Mode::Added || mode == Mode::AllBooks ||
+           (mode == Mode::Authors && openAuthorRow >= 0);
   }
 
   // A readable book's filename, by the rule Browse Files lists books with; for the library builder.

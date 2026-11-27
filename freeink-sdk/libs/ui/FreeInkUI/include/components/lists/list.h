@@ -33,6 +33,8 @@ struct ListItem {
   const char *sectionHeading = nullptr;
   // Emphasize this label without changing row interactivity or list-wide bold text.
   bool bold = false;
+  // Round only the exposed corners of a row when cells share a card.
+  uint8_t boxCorners = CornersAll;
   // Leading inset in px for this row's content (icon, label, subtitle), the
   // way a table of contents nests its levels. Every wrapped line keeps it,
   // unlike leading spaces in the label, which wrapping drops. The value or
@@ -186,6 +188,7 @@ struct ListProps {
   int16_t headerRowHeight = 0; // 0 = headerText line height + underline gap
   int16_t sectionGap = 16;     // extra padding above a non-first header
   bool headerUnderline = true;
+  Paint headerBackground = Paint::none();
   // Optional viewport-feedback channel: when set, list() reports the laid-out
   // viewport back to the nav (effective top, indexes that actually fit,
   // whether the selected row was drawn). Variable-height rows (wrapped
@@ -513,18 +516,22 @@ inline ListRowLayout measureListRow(const DrawTarget &target, AssetResolver *ass
                                    : 0;
   const int16_t labelHeight = static_cast<int16_t>(labelLh * result.labelLines);
   result.labelHeight = labelHeight > valueHeight ? labelHeight : valueHeight;
+  constexpr int16_t kSubGap = 4;
   int16_t needed = rowH;
   if (props.rowPaddingY >= 0) {
-    const int16_t textHeight = static_cast<int16_t>(result.labelHeight + result.subtitleHeight);
+    const int16_t textHeight = static_cast<int16_t>(
+        result.labelHeight + (item.subtitle ? kSubGap : 0) + result.subtitleHeight);
     needed = static_cast<int16_t>((textHeight > iconSize ? textHeight : iconSize) + props.rowPaddingY * 2);
   } else if (item.subtitle) {
-    const int16_t padding = static_cast<int16_t>(rowH - labelLh - subLh);
-    needed = static_cast<int16_t>(result.labelHeight + result.subtitleHeight + (padding > 0 ? padding : 0));
+    const int16_t padding = static_cast<int16_t>(rowH - labelLh - kSubGap - subLh);
+    needed = static_cast<int16_t>(result.labelHeight + kSubGap + result.subtitleHeight +
+                                  (padding > 0 ? padding : 0));
   } else if (labelHeight > rowH) {
     needed = static_cast<int16_t>(rowH + labelLh * (result.labelLines - 1));
   }
   result.height = needed > rowH ? needed : rowH;
-  const int16_t textHeight = static_cast<int16_t>(result.labelHeight + result.subtitleHeight);
+  const int16_t textHeight = static_cast<int16_t>(
+      result.labelHeight + (item.subtitle ? kSubGap : 0) + result.subtitleHeight);
   const int16_t contentHeight = iconSize > textHeight ? iconSize : textHeight;
   if (result.height < contentHeight) result.height = contentHeight;
   return result;
@@ -608,7 +615,9 @@ inline int listContentHeight(const DrawTarget& target, AssetResolver* assets, Re
     if (inset < strip) width -= strip - inset;
   }
   if (width <= 0) return rect.height;
-  const int headerH = props.headerRowHeight > 0 ? props.headerRowHeight : target.lineHeight(props.headerText.font) + 4;
+  const int headerH = props.headerRowHeight > 0
+                          ? props.headerRowHeight
+                          : target.lineHeight(props.headerText.font) + (props.headerUnderline ? 14 : 10);
   int height = 0;
   for (uint16_t i = 0; i < props.count && height < rect.height; ++i) {
     if (!props.rowProvider && (!props.items || i < props.itemsWindowFirst ||
@@ -701,7 +710,7 @@ void list(Frame<MaxInteractions> &frame, Rect rect, const ListProps &props) {
   const int16_t headerLh = frame.target().lineHeight(props.headerText.font);
   const int16_t headerH = props.headerRowHeight > 0
                               ? props.headerRowHeight
-                              : static_cast<int16_t>(headerLh + 4);
+                              : static_cast<int16_t>(headerLh + (props.headerUnderline ? 14 : 10));
   int16_t cursorY = rowArea.y;
   uint16_t consumedIndexes = 0; // item AND header indexes laid out from top
   bool selectedDrawn = false;
@@ -726,17 +735,38 @@ void list(Frame<MaxInteractions> &frame, Rect rect, const ListProps &props) {
     if (item.isHeader) {
       previousWasRow = false;
       const int16_t pad = i != top ? props.sectionGap : 0;
-      if (static_cast<int16_t>(cursorY + pad + headerH) > rowArea.bottom())
+      const bool card = props.headerBackground.kind != PaintKind::None;
+      const int remaining = rowArea.bottom() - cursorY - pad - headerH;
+      if (remaining < (card ? rowGap + rowH : 0))
         break;
       ++consumedIndexes;
       cursorY = static_cast<int16_t>(cursorY + pad);
-      Rect headerRow{static_cast<int16_t>(rowArea.x + sidePad), cursorY,
+      if (card) {
+        frame.target().fill(Rect{rowArea.x, cursorY, rowArea.width, headerH}, props.headerBackground,
+                            props.rowRadius, CornersTop);
+        const Paint& borderPaint = props.rowStyles.normal.border;
+        if (borderPaint.kind != PaintKind::None && props.rowStyles.normal.borderWidth > 0) {
+          frame.target().stroke(Rect{rowArea.x, cursorY, rowArea.width, headerH}, borderPaint, 1,
+                                props.rowRadius, CornersTop);
+          frame.target().fill(Rect{static_cast<int16_t>(rowArea.x + 1), static_cast<int16_t>(cursorY + headerH - 1),
+                                   static_cast<int16_t>(rowArea.width - 2), 1},
+                              props.headerBackground);
+          if (props.separatorPaint.kind != PaintKind::None && rowArea.width > sidePad * 2) {
+            frame.target().fill(Rect{static_cast<int16_t>(rowArea.x + sidePad),
+                                     static_cast<int16_t>(cursorY + headerH - 1),
+                                     static_cast<int16_t>(rowArea.width - sidePad * 2), 1},
+                                props.separatorPaint);
+          }
+        }
+      }
+      const int16_t labelY = card ? static_cast<int16_t>(cursorY + (headerH - headerLh) / 2) : cursorY;
+      Rect headerRow{static_cast<int16_t>(rowArea.x + sidePad), labelY,
                      static_cast<int16_t>(rowArea.width - sidePad * 2),
                      headerLh};
       frame.target().text(headerRow, item.label, props.headerText);
       if (props.headerUnderline) {
         frame.target().fill(Rect{headerRow.x,
-                                 static_cast<int16_t>(cursorY + headerLh + 2),
+                                 static_cast<int16_t>(cursorY + headerLh + 5),
                                  headerRow.width, 1},
                             Paint::solid(props.headerText.color));
       }
@@ -778,7 +808,7 @@ void list(Frame<MaxInteractions> &frame, Rect rect, const ListProps &props) {
       frame.target().text(headerRow, item.sectionHeading, props.headerText);
       if (props.headerUnderline) {
         frame.target().fill(Rect{headerRow.x,
-                                 static_cast<int16_t>(cursorY + headerLh + 2),
+                                 static_cast<int16_t>(cursorY + headerLh + 5),
                                  headerRow.width, 1},
                             Paint::solid(props.headerText.color));
       }
@@ -790,8 +820,9 @@ void list(Frame<MaxInteractions> &frame, Rect rect, const ListProps &props) {
         selectedDrawn = true;
     }
     Rect row{rowArea.x, cursorY, rowArea.width, itemH};
-    if (previousWasRow && !hasSectionHeading && props.separatorPaint.kind != PaintKind::None &&
-        rowArea.width > sidePad * 2) {
+    const bool drawInternalSep = previousWasRow && !hasSectionHeading &&
+                                 props.separatorPaint.kind != PaintKind::None && rowArea.width > sidePad * 2;
+    if (drawInternalSep && rowGap > 0) {
       frame.target().fill(
           Rect{static_cast<int16_t>(rowArea.x + sidePad), static_cast<int16_t>(row.y - (rowGap > 1 ? rowGap / 2 : 1)),
                static_cast<int16_t>(rowArea.width - sidePad * 2), 1},
@@ -871,10 +902,49 @@ void list(Frame<MaxInteractions> &frame, Rect rect, const ListProps &props) {
     if (props.rowRadius > 0)
       setStyleRadius(styles, props.rowRadius);
     const BoxStyle &style = styles.resolve(state);
-    frame.target().fill(row, style.background, style.radius, style.corners);
+    const uint8_t corners = style.corners & item.boxCorners;
+    frame.target().fill(row, style.background, style.radius, corners);
     if (style.border.kind != PaintKind::None && style.borderWidth > 0) {
-      frame.target().stroke(row, style.border, style.borderWidth, style.radius,
-                            style.corners);
+      if (rowGap == 0 && props.rowStyles.normal.border.kind == PaintKind::None) {
+        if ((state & StateSelected) && style.borderWidth >= 2) {
+          frame.target().fill(Rect{static_cast<int16_t>(row.x + 2), static_cast<int16_t>(row.y + 10),
+                                   4, static_cast<int16_t>(row.height - 20)},
+                              style.border, 2);
+        }
+      } else if (rowGap == 0 && props.rowStyles.normal.border.kind != PaintKind::None) {
+        if (corners != CornersAll) {
+          constexpr uint8_t bw = 1;
+          frame.target().fill(Rect{row.x, row.y, bw, row.height}, style.border);
+          frame.target().fill(Rect{static_cast<int16_t>(row.right() - bw), row.y, bw, row.height}, style.border);
+          if (corners & CornersTop) {
+            frame.target().stroke(row, style.border, bw, style.radius, CornersTop);
+            frame.target().fill(Rect{static_cast<int16_t>(row.x + bw), static_cast<int16_t>(row.bottom() - bw),
+                                     static_cast<int16_t>(row.width - bw * 2), bw},
+                                style.background);
+          }
+          if (corners & CornersBottom) {
+            frame.target().stroke(row, style.border, bw, style.radius, CornersBottom);
+            frame.target().fill(Rect{static_cast<int16_t>(row.x + bw), row.y,
+                                     static_cast<int16_t>(row.width - bw * 2), bw},
+                                style.background);
+          }
+        } else {
+          frame.target().stroke(row, style.border, 1, style.radius, CornersAll);
+        }
+        if ((state & StateSelected) && style.borderWidth >= 2) {
+          frame.target().fill(Rect{static_cast<int16_t>(row.x + 2), static_cast<int16_t>(row.y + 10),
+                                   4, static_cast<int16_t>(row.height - 20)},
+                              style.border, 2);
+        }
+      } else {
+        frame.target().stroke(row, style.border, style.borderWidth, style.radius,
+                              corners);
+      }
+    }
+    if (drawInternalSep && rowGap == 0) {
+      frame.target().fill(
+          Rect{static_cast<int16_t>(rowArea.x + sidePad), row.y, static_cast<int16_t>(rowArea.width - sidePad * 2), 1},
+          props.separatorPaint);
     }
 
     // The indent narrows the content on its leading side only, so the value
@@ -887,6 +957,10 @@ void list(Frame<MaxInteractions> &frame, Rect rect, const ListProps &props) {
     // icon and value align to it; the subtitle spans the full content width
     // under the band so it never collides with the value.
     labelStyle = textStyleWithForeground(labelStyle, style.foreground);
+    if (rowGap == 0 && props.rowStyles.normal.border.kind == PaintKind::None && (state & StateSelected)) {
+      labelStyle.bold = true;
+    }
+    constexpr int16_t kSubGap = 4;
     // The band holds every label line the height pre-pass measured (usually
     // one); the subtitle and the row's growth both follow it.
     const int16_t labelBlockH = layout.labelHeight;
@@ -895,7 +969,7 @@ void list(Frame<MaxInteractions> &frame, Rect rect, const ListProps &props) {
     Rect band = content;
     if (item.subtitle) {
       int16_t bandTop = static_cast<int16_t>(
-          content.y + (content.height - labelBlockH - subH) / 2);
+          content.y + (content.height - labelBlockH - kSubGap - subH) / 2);
       if (bandTop < content.y)
         bandTop = content.y;
       band = Rect{content.x, bandTop, content.width, labelBlockH};
@@ -945,7 +1019,7 @@ void list(Frame<MaxInteractions> &frame, Rect rect, const ListProps &props) {
       frame.target().text(Rect{labelX, band.y, availW, band.height}, item.label,
                           labelStyle);
       frame.target().text(
-          Rect{content.x, static_cast<int16_t>(band.y + band.height),
+          Rect{content.x, static_cast<int16_t>(band.y + band.height + kSubGap),
                content.width, subH},
           item.subtitle,
           textStyleWithForeground(props.subtitleText, style.foreground));

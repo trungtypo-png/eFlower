@@ -751,15 +751,6 @@ bool TtsEngine::startChapterPlayback(const std::string& bookHash, ChapterInput c
       static_cast<size_t>(currentChapter.startPage - 1) < currentChapter.pageEndBytes.size()) {
     startOffset = currentChapter.pageEndBytes[static_cast<size_t>(currentChapter.startPage - 1)];
   }
-  const auto firstSpans = splitTextSpans(currentChapter.text, 220);
-  size_t startIdx = 0;
-  for (size_t i = 0; i < firstSpans.size(); ++i) {
-    if (firstSpans[i].endByte > startOffset) {
-      startIdx = i;
-      break;
-    }
-  }
-
   const int curSpine = currentChapter.spine;
   const int curStartPage = currentChapter.startPage;
   const std::string wholeWavPath = cachePathForWholeChapterWav(bookHash, curSpine);
@@ -822,14 +813,18 @@ bool TtsEngine::startChapterPlayback(const std::string& bookHash, ChapterInput c
     }
   }
 
-  std::string v2Text = currentChapter.text;
-  std::string v2BookId = currentChapter.bookId;
-  std::vector<size_t> v2PageEndBytes = currentChapter.pageEndBytes;
+  size_t startIdx = 0;
+  if (startOffset > 0) {
+    const auto spans = splitTextSpans(currentChapter.text, 220);
+    for (size_t i = 0; i < spans.size(); ++i) {
+      if (spans[i].endByte > startOffset) {
+        startIdx = i;
+        break;
+      }
+    }
+  }
 
   std::vector<PageJob> allJobs = buildChapterChunkJobs(bookHash, currentChapter, startIdx);
-  currentChapter.text.clear();
-  currentChapter.text.shrink_to_fit();
-  currentChapter.pageEndBytes.clear();
 
   for (auto& up : upcomingChapters) {
     if (allJobs.size() < 35) {
@@ -898,15 +893,15 @@ bool TtsEngine::startChapterPlayback(const std::string& bookHash, ChapterInput c
     wholeChapterReady_ = false;
     wholeChapterSpine_ = curSpine;
     wholeChapterWavPath_ = wholeWavPath;
-    chapterPageEndBytes_ = std::move(v2PageEndBytes);
+    chapterPageEndBytes_ = std::move(currentChapter.pageEndBytes);
     preCookSpinePending_ = -1;
     nextPreCookRetryMs_ = 0;
     nextChapterDownloaded_ = false;
     nextChapterDownloadRequested_ = false;
     pendingWholeHandoff_ = false;
     pendingWholeMapPath_.clear();
-    pendingV2Text_ = std::move(v2Text);
-    pendingV2BookId_ = std::move(v2BookId);
+    pendingV2Text_ = std::move(currentChapter.text);
+    pendingV2BookId_ = std::move(currentChapter.bookId);
     pendingV2Spine_ = curSpine;
     pendingV2StartOffset_ = startOffset;
     pendingV2StartChunkIdx_ = startIdx;
@@ -1598,7 +1593,8 @@ void TtsEngine::runPrefetchTask(std::vector<PageJob> jobs) {
           snprintf(smsg, sizeof(smsg), tr(STR_TTS_SERVER_SYNTH), static_cast<unsigned>(readySegs),
                    static_cast<unsigned>(totalSegs));
           setStatus(Phase::LoadingAudio, smsg);
-          if (readySegs >= v2StartChunk + 2 || (totalSegs > 0 && readySegs >= totalSegs)) {
+          // Start downloading as soon as the requested segment exists. Playback still waits for its prebuffer.
+          if (readySegs > v2StartChunk || (totalSegs > 0 && readySegs >= totalSegs)) {
             useHybridSegs = true;
             break;
           }

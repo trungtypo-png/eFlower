@@ -8,6 +8,10 @@
 #include <cstdio>
 
 #include "ReadingStatsBookDetailActivity.h"
+#include "components/UITheme.h"
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+#include "components/themes/MetalioSettingsStyle.h"
+#endif
 #include "util/ListRowCache.h"
 
 namespace fui = freeink::ui;
@@ -179,7 +183,14 @@ void ReadingStatsBookListActivity::provideRow(void* ctx, const uint16_t index, f
 }
 
 void ReadingStatsBookListActivity::buildScreen(UiScreen& screen) {
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  const Rect header = listHeaderRect();
+  MetalioSettingsStyle::drawCanvas(screen.target(), screen.frame().screen(), static_cast<int16_t>(header.y + header.height));
+  screen.setContentMarginFromScreen(
+      {static_cast<int16_t>(header.y + header.height + 12), MetalioStyle::sideInset, 16, MetalioStyle::sideInset});
+#else
   layoutListArea(screen);
+#endif
 
   if (index_.empty()) {
     screen.centeredText(tr(STR_READING_STATS_NO_DATA), screen.theme().bodyText);
@@ -187,7 +198,12 @@ void ReadingStatsBookListActivity::buildScreen(UiScreen& screen) {
   }
 
   fui::ListProps props = listProps(screen);
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  MetalioSettingsStyle::applyEditorialList(props, 84);
+  props.rowInset = 0;
+#else
   props.labelText = {};  // default label style, not the body-text preset
+#endif
   props.rowProvider = &ReadingStatsBookListActivity::provideRow;
   props.rowProviderCtx = this;
   props.count = static_cast<uint16_t>(index_.size());

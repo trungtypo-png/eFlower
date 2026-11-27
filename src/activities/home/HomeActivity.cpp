@@ -828,6 +828,7 @@ void HomeActivity::render(RenderLock&&) {
   // carousel render is either served by that cache or clears coverRendered (above) before it could restore, so the
   // copy was never read. It was a malloc of the tile region with no heap floor, which the X3 logged as "OOM: cover
   // buffer (20592 bytes)".
+  TapTargets::screenActions().invalidate();
   theme.drawRecentBookCover(renderer,
                           Rect{contentRect.x, metrics.homeTopPadding, contentRect.width, layout.recentTileHeight},
                           recentBooks, selectorIndex, coverRendered, coverBufferStored, bufferRestored,
@@ -927,7 +928,10 @@ bool HomeActivity::handleHomeTouch() {
   return false;
 #else
   if (!mappedInput.hasTouch()) return false;
-  if (!TapTargets::homeCovers().hasTargets() && !TapTargets::homeMenu().hasTargets()) return false;
+  if (!TapTargets::homeCovers().hasTargets() && !TapTargets::homeMenu().hasTargets() &&
+      !TapTargets::screenActions().hasTargets()) {
+    return false;
+  }
 
   const int recentsCount = static_cast<int>(recentBooks.size());
   const int menuCount = static_cast<int>(menuEntries.size());
@@ -957,8 +961,14 @@ bool HomeActivity::handleHomeTouch() {
   int x = 0;
   int y = 0;
   // Claimed but not acted on: moving the selection mid-contact would defeat the two-step below.
-  if (mappedInput.wasScreenTouchDown(x, y) && resolve(x, y)) return true;
+  if (mappedInput.wasScreenTouchDown(x, y)) {
+    if (TapTargets::screenActions().hitTest(x, y) == 1 || resolve(x, y)) return true;
+  }
   if (!mappedInput.wasScreenTapped(x, y)) return false;
+  if (TapTargets::screenActions().hitTest(x, y) == 1) {
+    dispatchMenuAction(HomeMenuAction::ReadingStats);
+    return true;
+  }
   const bool target = resolve(x, y);
 #if FREEINK_DEVICE_METALIO_EINK4_PLUS
   LOG_DBG("TOUCH", "Home tap x=%d y=%d target=%d immediate=%d", x, y, target,

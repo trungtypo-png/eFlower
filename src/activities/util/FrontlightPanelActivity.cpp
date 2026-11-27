@@ -14,6 +14,7 @@
 #include "components/UITheme.h"
 #include "components/UIThemeTokens.h"
 #include "components/themes/PanelMetrics.h"
+#include "fontIds.h"
 
 namespace fui = freeink::ui;
 
@@ -252,14 +253,19 @@ void FrontlightPanelActivity::render(RenderLock&&) {
   // for GUI.drawHeader below: FUI has its own header component, but the firmware's header language
   // is the themes', and a drawer that titled itself differently from every other screen would read
   // as a different app.
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  const auto& metrics = UITheme::getInstance().getMetrics();
+  const auto tokens = uiThemeTokens(uiTarget);
+  constexpr int16_t kSheetHeaderH = 54;
+  layoutMetrics = LightDrawerLayout::metricsFor(tokens, kSheetHeaderH, PanelMetrics::COMPACT);
+  layoutMetrics.bottom = true;
+  layoutMetrics.sideInset = 24;
+  layoutMetrics.controlHeight = 80;
+#else
   const auto& metrics = UITheme::getInstance().getMetrics();
   const auto tokens = uiThemeTokens(uiTarget);
   layoutMetrics = LightDrawerLayout::metricsFor(tokens, static_cast<int16_t>(metrics.topPadding + metrics.headerHeight),
                                                 PanelMetrics::COMPACT);
-#if FREEINK_DEVICE_METALIO_EINK4_PLUS
-  layoutMetrics.bottom = true;
-  layoutMetrics.sideInset = 28;
-  layoutMetrics.controlHeight = 88;
 #endif
   panelHeight = LightDrawerLayout::sheetHeight(uiTarget, tokens, layoutModel(), layoutMetrics);
   renderUi();
@@ -267,12 +273,20 @@ void FrontlightPanelActivity::render(RenderLock&&) {
   // After renderUi(), not before: the sheet paints its own body, which would otherwise erase the
   // header drawn onto it.
   const fui::SheetProps sheet;
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  const int sheetTop = renderer.getScreenHeight() - panelHeight - uiTarget.deviceContext().safeArea.bottom;
+  const int titleY = sheetTop + sheet.grabberMargin + sheet.grabberHeight + sheet.grabberInset;
+  renderer.drawText(UI_12_FONT_ID, 24, titleY + (kSheetHeaderH - renderer.getLineHeight(UI_12_FONT_ID)) / 2,
+                    tr(STR_MENU_DISP_LIGHT), true, EpdFontFamily::BOLD);
+  renderer.drawLine(24, titleY + kSheetHeaderH - 1, renderer.getScreenWidth() - 24, titleY + kSheetHeaderH - 1, true);
+#else
   const int headerY = layoutMetrics.bottom
                           ? renderer.getScreenHeight() - panelHeight - uiTarget.deviceContext().safeArea.bottom +
                                 sheet.grabberMargin + sheet.grabberHeight + sheet.grabberInset + metrics.topPadding
                           : metrics.topPadding;
   GUI.drawHeader(renderer, Rect{0, headerY, renderer.getScreenWidth(), metrics.headerHeight},
                  tr(STR_MENU_DISP_LIGHT));
+#endif
 
   // Plain FAST throughout. The opening pass was briefly forced to HALF while the stale-frame bug
   // was still open; the device log showed HALF did not fix it (the content was wrong, not the

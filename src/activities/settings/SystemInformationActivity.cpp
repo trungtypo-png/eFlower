@@ -11,6 +11,12 @@
 #include "components/UITheme.h"
 #include "fontIds.h"
 #include "images/Logo120.h"
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+#include "components/icons/metalioNav.h"
+#include "components/themes/MetalioDashboard.h"
+#include "components/themes/TapTargets.h"
+#include "images/FlowerBootLogo.h"
+#endif
 
 // Set to 1 to add a "Declined" row breaking down why idle light sleep did not
 // happen: the attempt count, then per-guard counters (lock / wifi / usb / front /
@@ -144,6 +150,32 @@ void SystemInformationActivity::onEnter() {
 void SystemInformationActivity::onExit() { Activity::onExit(); }
 
 void SystemInformationActivity::loop() {
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  int x = 0;
+  int y = 0;
+  if (mappedInput.wasScreenTapped(x, y)) {
+    const int action = TapTargets::screenActions().hitTest(x, y);
+    if (action == 0) {
+      finish();
+      return;
+    }
+    if (action == 1 && !sdStatusReady_) {
+      sdLoadRequested_ = true;
+      requestUpdate();
+      return;
+    }
+    if (action == 2 && pageCount_ > 1) {
+      page_ = (page_ + pageCount_ - 1) % pageCount_;
+      requestUpdate();
+      return;
+    }
+    if (action == 3 && pageCount_ > 1) {
+      page_ = (page_ + 1) % pageCount_;
+      requestUpdate();
+      return;
+    }
+  }
+#endif
   if (mappedInput.wasPressed(MappedInputManager::Button::Back)) {
     finish();
     return;
@@ -189,21 +221,70 @@ void SystemInformationActivity::render(RenderLock&&) {
 
   renderer.clearScreen();
 
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  const int screenW = renderer.getScreenWidth();
+  const int screenH = renderer.getScreenHeight();
+  const int footerY = screenH - 84;
+  constexpr int inset = MetalioStyle::sideInset;
+  const int cardW = screenW - 2 * inset;
+  const int leftX = inset;
+  const int valueX = inset + cardW * 44 / 100;
+  const int rightEdge = inset + cardW;
+  const int lineH = renderer.getLineHeight(UI_10_FONT_ID);
+  const int rowStep = lineH + 10;
+  const int secHeadH = renderer.getLineHeight(FIT_BODY_FONT_ID) + 12;
+  const int pageTop = MetalioDashboard::header(renderer, tr(STR_SYSTEM_INFO));
+  const int pageBottom = footerY - 16;
+  int y = pageTop;
+  int layoutPage = 0;
+  int rowInSec = 0;
+
+  auto drawHeader = [&](const char* subtitle) {
+    if (subtitle && subtitle[0]) {
+      const int sw = renderer.getTextWidth(SMALL_FONT_ID, subtitle);
+      renderer.drawText(SMALL_FONT_ID, screenW - inset - sw, UITheme::getHeaderRect(renderer, false, false).y + 45,
+                        subtitle);
+    }
+  };
+  auto breakIfShort = [&](int needed) {
+    if (y + needed > pageBottom && y > pageTop) {
+      ++layoutPage;
+      y = pageTop;
+    }
+  };
+  auto drawSection = [&](const char* title, int rows) {
+    if (rowInSec > 0) y += 22;
+    const int secH = secHeadH + rows * rowStep;
+    breakIfShort(secH);
+    if (layoutPage == page_) {
+      renderer.drawText(FIT_BODY_FONT_ID, leftX, y, title, true, EpdFontFamily::BOLD);
+      renderer.fillRect(leftX, y + renderer.getLineHeight(FIT_BODY_FONT_ID) + 5, cardW, 1, true);
+    }
+    rowInSec = 0;
+    y += secHeadH;
+  };
+  auto drawRow = [&](const char* label, const std::string& value) {
+    breakIfShort(rowStep);
+    if (layoutPage == page_) {
+      if (rowInSec > 0) renderer.fillRectDither(leftX, y - 5, rightEdge - leftX, 1, Color::DarkGray);
+      const int labelWidth = valueX - leftX - 8;
+      const int valueWidth = rightEdge - valueX;
+      renderer.drawText(UI_10_FONT_ID, leftX, y,
+                        renderer.truncatedText(UI_10_FONT_ID, label, labelWidth, EpdFontFamily::BOLD).c_str(), true,
+                        EpdFontFamily::BOLD);
+      renderer.drawText(UI_10_FONT_ID, valueX, y,
+                        renderer.truncatedText(UI_10_FONT_ID, value.c_str(), valueWidth).c_str());
+    }
+    ++rowInSec;
+    y += rowStep;
+  };
+#else
   auto drawHeader = [&](const char* subtitle) {
     GUI.drawHeader(renderer,
                    Rect{contentRect.x, contentRect.y + metrics.topPadding, contentRect.width, metrics.headerHeight},
                    tr(STR_SYSTEM_INFO), subtitle);
   };
 
-  // Two-column layout with interleaved section headers (drawn via the theme's
-  // subheader so the full-width underline is consistent with the rest of the
-  // UI). Data rows use a bold label on the left and the value at the column
-  // midpoint.
-  //
-  // The rows are laid out as one continuous flow that breaks onto a new page
-  // whenever the next section would run past the bottom, so the page count
-  // follows the orientation and the rows present rather than a hand-kept split.
-  // Every page is laid out on every render; only the rows of page_ are drawn.
   const int leftX = contentRect.x + metrics.verticalSpacing * 3;
   const int valueX = contentRect.x + contentRect.width / 2;
   const int lineH = renderer.getLineHeight(UI_10_FONT_ID);
@@ -244,6 +325,7 @@ void SystemInformationActivity::render(RenderLock&&) {
     }
     y += rowStep;
   };
+#endif
 
   if (!status_.has_value()) {
     // Stats not yet collected — show a placeholder so the screen updates immediately
@@ -261,7 +343,13 @@ void SystemInformationActivity::render(RenderLock&&) {
   const auto& status = *status_;
 
   drawSection(tr(STR_SEC_VERSION), 5);
+#ifdef EFLOWER_PRODUCT_NAME
+  const std::string ver(status.version);
+  drawRow(tr(STR_FW_VERSION),
+          ver.rfind(EFLOWER_PRODUCT_NAME, 0) == 0 ? ver : (std::string(EFLOWER_PRODUCT_NAME " ") + ver));
+#else
   drawRow(tr(STR_FW_VERSION), status.version);
+#endif
   drawRow(tr(STR_DISPLAY_SDK), status.displaySdk);
   drawRow(tr(STR_DEVICE), std::string(status.deviceType) + " (" + std::to_string(status.displayWidth) + " x " +
                               std::to_string(status.displayHeight) + " px)");
@@ -391,6 +479,37 @@ void SystemInformationActivity::render(RenderLock&&) {
   // the last data row and the button hints -- on the last page only, where y is
   // still the cursor of the page on screen. drawImage handles coordinate
   // transformation internally so plain content-rect coordinates are used here.
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  constexpr int kLogoSize = 110;
+  const int logoY = y + 20 + (footerY - 16 - (y + 20) - kLogoSize) / 2;
+  if (layoutPage == page_ && logoY >= y + 16 && logoY + kLogoSize <= footerY - 16) {
+    freeink::ui::GfxRendererTarget target(renderer);
+    target.bitmap({static_cast<int16_t>((screenW - kLogoSize) / 2), static_cast<int16_t>(logoY), kLogoSize, kLogoSize},
+                  FlowerBootLogo::bitmap, freeink::ui::BitmapMode::Contain, MetalioStyle::ink);
+  }
+
+  TapTargets::Recorder::Builder targets;
+  const bool showUpdate = !sdStatusReady_;
+  const int btnCount = 1 + (showUpdate ? 1 : 0) + (paged ? 2 : 0);
+  const int gap = 12;
+  const int cellW = (cardW - gap * (btnCount - 1)) / btnCount;
+  int slot = 0;
+  auto addAction = [&](const char* label, int actionId, bool primary, const freeink::ui::BitmapRef* icon = nullptr) {
+    const int bx = inset + slot * (cellW + gap);
+    const int bw = (slot + 1 == btnCount) ? inset + cardW - bx : cellW;
+    const Rect box{bx, footerY, bw, 60};
+    MetalioDashboard::action(renderer, box, label, primary, icon);
+    targets.add(box.x, box.y, box.width, box.height, actionId);
+    ++slot;
+  };
+  addAction(tr(STR_BACK), 0, false, &MetalioNavIcons::backSm);
+  if (showUpdate) addAction(tr(STR_UPDATE), 1, true);
+  if (paged) {
+    addAction(tr(STR_PREV), 2, false);
+    addAction(tr(STR_NEXT), 3, false);
+  }
+  TapTargets::screenActions().record(targets);
+#else
   constexpr int kLogoSize = 120;
   const int hintsTop = contentRect.y + contentRect.height - metrics.buttonHintsHeight;
   const int logoY = y + (hintsTop - y - kLogoSize) / 2;
@@ -402,6 +521,7 @@ void SystemInformationActivity::render(RenderLock&&) {
   const auto labels = mappedInput.mapLabels(tr(STR_BACK), sdStatusReady_ ? "" : tr(STR_UPDATE),
                                             paged ? tr(STR_PREV) : "", paged ? tr(STR_NEXT) : "");
   GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
+#endif
 
   renderer.displayBuffer();
 }

@@ -29,4 +29,7 @@ class ReadingStatsBookDetailActivity final : public Activity {
 
   bool canRemove() const;
   void confirmRemove();
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  void renderMetalio();
+#endif
 };

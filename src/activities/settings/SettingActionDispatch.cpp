@@ -32,6 +32,11 @@
 #include "activities/home/FileBrowserActivity.h"
 #include "activities/network/WifiSelectionActivity.h"
 #include "activities/settings/TtsSettingsActivity.h"
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+#include "BtAudioActivity.h"
+#include "TtsQrLoginActivity.h"
+#include "TtsVoicePickerActivity.h"
+#endif
 #include "activities/weather/WeatherSettingsActivity.h"
 
 std::unique_ptr<Activity> createActivityForAction(SettingAction action, GfxRenderer& renderer,
@@ -79,6 +84,14 @@ std::unique_ptr<Activity> createActivityForAction(SettingAction action, GfxRende
 #if FREEINK_CAP_AUDIO
     case SettingAction::TtsSettings:
       return std::make_unique<TtsSettingsActivity>(renderer, mappedInput);
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+    case SettingAction::TtsVoice:
+      return std::make_unique<TtsVoicePickerActivity>(renderer, mappedInput);
+    case SettingAction::TtsOutput:
+      return std::make_unique<BtAudioActivity>(renderer, mappedInput);
+    case SettingAction::TtsAccount:
+      return std::make_unique<TtsQrLoginActivity>(renderer, mappedInput);
+#endif
 #endif
     case SettingAction::SystemInfo:
       return std::make_unique<SystemInformationActivity>(renderer, mappedInput);

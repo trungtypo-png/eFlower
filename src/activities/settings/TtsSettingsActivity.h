@@ -23,9 +23,10 @@ class TtsSettingsActivity final : public UiListActivity {
   static constexpr int kMaxRows = 16;
 
   int listCount() const override { return rowCount_; }
-  const char* headerTitle() const override { return readerQuickMode_ ? "Cài đặt TTS" : "TTS & Bluetooth"; }
+  const char* headerTitle() const override;
   void buildScreen(UiScreen& screen) override;
   void activateIndex(int index) override;
+  bool activatesOnFirstTap(int index) const override;
 
   void rebuildRows();
 

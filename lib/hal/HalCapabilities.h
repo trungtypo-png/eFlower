@@ -231,7 +231,8 @@ inline float uiScale() { return BoardConfig::ACTIVE.uiScale; }
 // Not the same question as the SDK's ghostsUnderFastRefresh(), which is true on the X3 too and only
 // asks for the occasional HALF on a menu.
 inline bool clearsGhostsOnEveryScreen() {
-  return BoardConfig::isMurphyM3() || BoardConfig::ACTIVE.board == BoardConfig::Board::LilyGoT5S3;
+  return BoardConfig::isMurphyM3() || BoardConfig::ACTIVE.board == BoardConfig::Board::LilyGoT5S3 ||
+         BoardConfig::isMetalioEInk4Plus();
 }
 
 // The panel can show gray at all. Murphy's only can in a build with -DFREEINK_MURPHY_GRAY: without

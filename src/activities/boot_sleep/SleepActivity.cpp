@@ -31,7 +31,13 @@
 #include "SleepImagePlacement.h"
 #include "components/UITheme.h"
 #include "fontIds.h"
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+#include <FreeInkUIGfxRenderer.h>
+
+#include "images/FlowerBootLogo.h"
+#else
 #include "images/Logo120.h"
+#endif
 #include "images/MoonIcon.h"
 
 namespace {
@@ -619,9 +625,28 @@ void SleepActivity::renderDefaultSleepScreen() const {
   const auto pageHeight = renderer.getScreenHeight();
 
   renderer.clearScreen();
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  namespace fui = freeink::ui;
+  constexpr auto logo = FlowerBootLogo::bitmap;
+  constexpr auto wordmark = FlowerBootLogo::wordmarkBoot;
+  const int sleepH = renderer.getLineHeight(SERIF_16_FONT_ID);
+  const int blockHeight = logo.height + 20 + wordmark.height + 24 + sleepH;
+  const int logoY = (pageHeight - blockHeight) / 2;
+  const int titleY = logoY + logo.height + 20;
+  fui::GfxRendererTarget target(renderer);
+  target.bitmap({static_cast<int16_t>((pageWidth - logo.width) / 2), static_cast<int16_t>(logoY),
+                 static_cast<int16_t>(logo.width), static_cast<int16_t>(logo.height)},
+                logo, fui::BitmapMode::Center, fui::Paint::solid(fui::Color::Black));
+  target.bitmap({static_cast<int16_t>((pageWidth - wordmark.width) / 2), static_cast<int16_t>(titleY),
+                 static_cast<int16_t>(wordmark.width), static_cast<int16_t>(wordmark.height)},
+                wordmark, fui::BitmapMode::Center, fui::Paint::solid(fui::Color::Black));
+  renderer.drawCenteredText(SERIF_16_FONT_ID, titleY + wordmark.height + 24, tr(STR_SLEEPING), true,
+                            EpdFontFamily::ITALIC);
+#else
   renderer.drawImage(Logo120, (pageWidth - 120) / 2, (pageHeight - 120) / 2, 120, 120);
   renderer.drawCenteredText(UI_10_FONT_ID, pageHeight / 2 + 70, tr(STR_CROSSPOINT), true, EpdFontFamily::BOLD);
   renderer.drawCenteredText(SMALL_FONT_ID, pageHeight / 2 + 95, tr(STR_SLEEPING));
+#endif
 
   // Make sleep screen dark unless light is selected in settings
   if (SETTINGS.sleepScreen != CrossPointSettings::SLEEP_SCREEN_MODE::LIGHT) {

@@ -116,6 +116,7 @@ bool JsonSettingsIO::saveState(const CrossPointState& s, const char* path) {
   doc["recentBooksView"] = s.recentBooksView;
   doc["libraryTab"] = s.libraryTab;
   doc["addedBooksView"] = s.addedBooksView;
+  doc["allBooksView"] = s.allBooksView;
   doc["authorsView"] = s.authorsView;
   doc["showBootScreen"] = s.showBootScreen;
   if (s.darkModeFlipUntil != 0) {
@@ -205,6 +206,10 @@ bool JsonSettingsIO::loadState(CrossPointState& s, const char* json) {
   if (s.recentBooksView >= CrossPointSettings::FILE_BROWSER_VIEW_COUNT) s.recentBooksView = fallbackView;
   s.libraryTab = static_cast<uint8_t>(libraryTabFrom(doc["libraryTab"].as<uint8_t>()));
   s.addedBooksView = doc["addedBooksView"] | uint8_t{CrossPointSettings::BROWSER_VIEW_COVERS};
+  s.allBooksView = doc["allBooksView"] | uint8_t{CrossPointSettings::BROWSER_VIEW_COVERS};
+  if (s.allBooksView >= CrossPointSettings::FILE_BROWSER_VIEW_COUNT) {
+    s.allBooksView = CrossPointSettings::BROWSER_VIEW_COVERS;
+  }
   if (s.addedBooksView >= CrossPointSettings::FILE_BROWSER_VIEW_COUNT) {
     s.addedBooksView = CrossPointSettings::BROWSER_VIEW_COVERS;
   }

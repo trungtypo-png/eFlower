@@ -8739,6 +8739,18 @@ void EpubReaderActivity::onReaderBarsClosed(const ActivityResult& result) {
     case ReaderBarsResult::Action::More:
       openReaderMenu();
       return;
+    case ReaderBarsResult::Action::Dictionary:
+      onReaderMenuConfirm(MenuAction::DICTIONARY);
+      return;
+    case ReaderBarsResult::Action::Footnotes:
+      onReaderMenuConfirm(MenuAction::FOOTNOTES);
+      return;
+    case ReaderBarsResult::Action::AutoTurn:
+      onReaderMenuConfirm(MenuAction::AUTO_PAGE_TURN);
+      return;
+    case ReaderBarsResult::Action::ReadingStats:
+      onReaderMenuConfirm(MenuAction::READING_STATS_FOR_BOOK);
+      return;
     case ReaderBarsResult::Action::PrevChapter:
       onButtonAction(CrossPointSettings::BTN_PREV_SECTION);
       requestUpdate();

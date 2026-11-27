@@ -19,6 +19,11 @@
 #include "components/BookProgressPresentation.h"
 #include "components/CardLayout.h"
 #include "components/UITheme.h"
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+#include "components/icons/metalioNav.h"
+#include "components/themes/MetalioDashboard.h"
+#include "components/themes/TapTargets.h"
+#endif
 #include "fontIds.h"
 
 namespace {
@@ -66,11 +71,17 @@ void ReadingStatsBookDetailActivity::onEnter() {
 }
 
 void ReadingStatsBookDetailActivity::loop() {
-  if (mappedInput.wasPressed(MappedInputManager::Button::Back)) {
+  int action = -1;
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  int x = 0;
+  int y = 0;
+  if (mappedInput.wasScreenTapped(x, y)) action = TapTargets::screenActions().hitTest(x, y);
+#endif
+  if (action == 0 || mappedInput.wasPressed(MappedInputManager::Button::Back)) {
     finish();
     return;
   }
-  if (mappedInput.wasPressed(MappedInputManager::Button::Confirm) && canRemove()) {
+  if ((action == 1 || mappedInput.wasPressed(MappedInputManager::Button::Confirm)) && canRemove()) {
     confirmRemove();
   }
 }
@@ -103,7 +114,162 @@ void ReadingStatsBookDetailActivity::confirmRemove() {
       });
 }
 
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+void ReadingStatsBookDetailActivity::renderMetalio() {
+  constexpr int inset = MetalioStyle::sideInset;
+  constexpr int gap = 16;
+  constexpr int pad = 20;
+  const int width = renderer.getScreenWidth() - 2 * inset;
+  const int left = inset;
+  const int right = inset + width;
+  const int screenBottom = renderer.getScreenHeight();
+  const int footerY = screenBottom - 80;
+  const BookReadingStats* book = query_.found ? &query_.book : nullptr;
+  const std::string headerTitle = (book && !book->title.empty()) ? book->title : docId;
+  int y = MetalioDashboard::header(renderer, headerTitle.c_str());
+
+  TapTargets::Recorder::Builder targets;
+  if (mappedInput.hasTouch() && mappedInput.touchEventsEnabled()) {
+    if (canRemove()) {
+      const int half = (width - gap) / 2;
+      const Rect back{inset, footerY, half, 56};
+      MetalioDashboard::action(renderer, back, tr(STR_BACK), false, &MetalioNavIcons::backSm);
+      targets.add(back.x, back.y, back.width, back.height, 0);
+      const Rect rem{inset + half + gap, footerY, width - half - gap, 56};
+      MetalioDashboard::action(renderer, rem, tr(STR_REMOVE), true);
+      targets.add(rem.x, rem.y, rem.width, rem.height, 1);
+    } else {
+      const Rect back{inset, footerY, width, 56};
+      MetalioDashboard::action(renderer, back, tr(STR_BACK), false, &MetalioNavIcons::backSm);
+      targets.add(back.x, back.y, back.width, back.height, 0);
+    }
+  } else {
+    const auto labels = mappedInput.mapLabels(tr(STR_BACK), canRemove() ? tr(STR_REMOVE) : "", "", "");
+    GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
+  }
+  TapTargets::screenActions().record(targets);
+
+  if (!book) {
+    renderer.drawText(FIT_BODY_FONT_ID, left, y + 16, tr(STR_READING_STATS_NO_DATA), true, EpdFontFamily::BOLD);
+    return;
+  }
+
+  y += 6;
+  if (!book->author.empty()) {
+    const auto auth = renderer.truncatedText(SERIF_14_FONT_ID, book->author.c_str(), width, EpdFontFamily::ITALIC);
+    renderer.drawText(SERIF_14_FONT_ID, left, y, auth.c_str(), true, EpdFontFamily::ITALIC);
+    y += renderer.getLineHeight(SERIF_14_FONT_ID) + 18;
+  }
+
+  // 1. 2x2 Big-Number Summary Matrix
+  const std::string avgValue = book->sessions > 0 ? formatReadingDuration(book->totalSeconds / book->sessions)
+                                                  : std::string(tr(STR_READING_STATS_UNKNOWN));
+  char pctBuf[8];
+  snprintf(pctBuf, sizeof(pctBuf), "%u%%", book->progress);
+  const std::array<std::pair<StrId, std::string>, 4> cells{{
+      {StrId::STR_READING_STATS_SESSIONS, std::to_string(book->sessions)},
+      {StrId::STR_READING_STATS_PAGES, std::to_string(book->pagesTurned)},
+      {StrId::STR_READING_STATS_AVG_SESSION, avgValue},
+      {StrId::STR_READING_STATS_PROGRESS, std::string(pctBuf)},
+  }};
+  constexpr int cellRowH = 104;
+  const int colW = width / 2;
+  renderer.fillRectDither(left, y + cellRowH, width, 1, Color::DarkGray);
+  renderer.fillRectDither(left + colW, y + 6, 1, cellRowH * 2 - 12, Color::DarkGray);
+  const int lblH = renderer.getLineHeight(FIT_SMALL_FONT_ID);
+  for (size_t i = 0; i < cells.size(); ++i) {
+    const int col = static_cast<int>(i % 2);
+    const int row = static_cast<int>(i / 2);
+    const int cx = left + col * colW + (col == 0 ? 0 : 18);
+    const int cy = y + row * cellRowH + 14;
+    const auto lbl = renderer.truncatedText(FIT_SMALL_FONT_ID, I18N.get(cells[i].first), colW - 20);
+    renderer.drawText(FIT_SMALL_FONT_ID, cx, cy, lbl.c_str());
+    renderer.drawTextScaled(FIT_TITLE_FONT_ID, cx, cy + lblH + 8, cells[i].second.c_str(), true, EpdFontFamily::BOLD,
+                            1.35f);
+  }
+  y += cellRowH * 2 + 18;
+  renderer.fillRectDither(left, y, width, 1, Color::DarkGray);
+  y += 22;
+
+  // 2. Open Key-Value Rows: Time & History
+  auto drawKV = [&](const char* k, const std::string& v) {
+    const int lh = renderer.getLineHeight(FIT_BODY_FONT_ID);
+    const int vw = renderer.getTextWidth(FIT_BODY_FONT_ID, v.c_str(), EpdFontFamily::BOLD);
+    const auto kt = renderer.truncatedText(FIT_BODY_FONT_ID, k, width - vw - 16);
+    renderer.drawText(FIT_BODY_FONT_ID, left, y, kt.c_str());
+    renderer.drawText(FIT_BODY_FONT_ID, right - vw, y, v.c_str(), true, EpdFontFamily::BOLD);
+    y += lh + 18;
+    renderer.fillRectDither(left, y - 9, width, 1, Color::DarkGray);
+  };
+
+  drawKV(tr(STR_READING_STATS_TOTAL_TIME), formatReadingDuration(book->totalSeconds));
+  drawKV(tr(STR_READING_STATS_PAGES_PER_MIN), formatPagesPerMin(book->pagesTurned, book->totalSeconds));
+  if (book->progress < 100) {
+    const float remainingPercent = 100.0f - static_cast<float>(book->progress);
+    const float own = ReadingStatsStore::ownSecondsPerPercent(book->totalSeconds, book->progress);
+    const uint32_t etaSeconds =
+        ReadingStatsStore::etaSeconds(own > 0.0f ? own : query_.pooledPace, remainingPercent);
+    drawKV(tr(STR_READING_STATS_ETA),
+           etaSeconds > 0 ? formatReadingDuration(etaSeconds) : std::string(tr(STR_READING_STATS_UNKNOWN)));
+  }
+  drawKV(tr(STR_READING_STATS_FIRST_READ), formatDateOrRelative(book->firstReadEpoch));
+  drawKV(tr(STR_READING_STATS_LAST_READ), formatDateOrRelative(book->lastReadEpoch));
+  if (book->finishedCount > 0) {
+    std::string val = formatDateOrRelative(book->lastFinishedEpoch);
+    if (book->finishedCount > 1) {
+      char buf[16];
+      snprintf(buf, sizeof(buf), "%ux — ", book->finishedCount);
+      val = std::string(buf) + val;
+    }
+    drawKV(tr(STR_READING_STATS_FINISHED), val);
+  }
+  y += 18;
+
+  // 3. Single Bordered 30-day Chart Card
+  const uint16_t today = currentLocalDayIndex();
+  constexpr int chartH = 160;
+  if (today != 0 && !book->days.empty() && y + chartH <= footerY - 16) {
+    MetalioDashboard::card(renderer, Rect{inset, y, width, chartH});
+    const int cLeft = left + pad;
+    const int cRight = right - pad;
+    MetalioDashboard::drawEditorialTitle(renderer, cLeft, y + 16, tr(STR_READING_STATS_LAST_30D), cRight - cLeft - 80,
+                                         FIT_BODY_FONT_ID, SERIF_16_FONT_ID);
+    std::array<uint32_t, 30> days{};
+    uint32_t peak = 0;
+    for (size_t i = 0; i < days.size(); ++i) {
+      const int d = today - static_cast<int>(days.size() - 1 - i);
+      if (d > 0) days[i] = secondsForDayIn(book->days, static_cast<uint16_t>(d));
+      if (days[i] > peak) peak = days[i];
+    }
+    if (peak > 0) {
+      const auto peakLabel = formatReadingDuration(peak);
+      const int pw = renderer.getTextWidth(FIT_SMALL_FONT_ID, peakLabel.c_str());
+      renderer.drawText(FIT_SMALL_FONT_ID, cRight - pw, y + 18, peakLabel.c_str());
+    }
+    const int barPitch = (cRight - cLeft) / static_cast<int>(days.size());
+    const int chartSpan = barPitch * static_cast<int>(days.size()) - 4;
+    const int chartX = cLeft + std::max(0, (cRight - cLeft - chartSpan) / 2);
+    const int bottom = y + chartH - pad;
+    renderer.fillRectDither(chartX, bottom, chartSpan, 1, Color::DarkGray);
+    if (peak > 0) {
+      for (size_t i = 0; i < days.size(); ++i) {
+        if (days[i] == 0) continue;
+        const int h = std::max<uint64_t>(2, static_cast<uint64_t>(days[i]) * 76 / peak);
+        renderer.fillRoundedRect(chartX + static_cast<int>(i) * barPitch, bottom - h, barPitch - 4, h, 2,
+                                 i + 1 == days.size() ? Color::Black : Color::DarkGray);
+      }
+    }
+  }
+}
+#endif
+
 void ReadingStatsBookDetailActivity::render(RenderLock&&) {
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  renderer.clearScreen();
+  renderMetalio();
+  renderer.displayBuffer();
+  return;
+#endif
   const auto& metrics = UITheme::getInstance().getMetrics();
   const Rect contentRect = UITheme::getContentRect(renderer, /*hasBottomHints=*/true, /*hasSideHints=*/false);
   const BookReadingStats* book = query_.found ? &query_.book : nullptr;

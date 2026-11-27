@@ -113,7 +113,7 @@ class ReaderBarsController final : private UiAppHost {
   freeink::ui::TabItem tabs[ReaderBarsLayout::kTabCount]{};
   // The Layout cells' values, formatted for the pass that draws them (buildBars, on the render task), and the font's
   // name, set where the font changes.
-  char cellValues[ReaderLayout::kControlCount][24]{};
+  mutable char cellValues[ReaderLayout::kControlCount][24]{};
   // The Font cell's label with the mark of a font that waits for the bars to close.
   char fontCellLabel[40]{};
   std::string fontLabel;
@@ -124,7 +124,7 @@ class ReaderBarsController final : private UiAppHost {
   // Panel `wanted` fits the screen, the top bar given up if need be (ReaderBarsLayout::panelFits).
   bool fits(Panel wanted) const;
   ReaderLayoutSheet::Model sheetModel();
-  const char* cellValue(ReaderLayout::Control control);
+  const char* cellValue(ReaderLayout::Control control) const;
   static void barsScreen(UiScreen& screen, void* user);
   void buildBars(UiScreen& screen);
 
@@ -146,10 +146,14 @@ class ReaderBarsController final : private UiAppHost {
   bool closed_ = false;
   ReaderBarsResult result_{};
 #if FREEINK_CAP_AUDIO
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  mutable std::string ttsSpeedValue_;
+#else
   mutable char ttsToggleLabel_[20]{};
   mutable char ttsVoiceLabel_[48]{};
   mutable char ttsSpeedLabel_[24]{};
   mutable char ttsEmotionLabel_[24]{};
+#endif
 #endif
 
   void handleInput(MappedInputManager& mappedInput);

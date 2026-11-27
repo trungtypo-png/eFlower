@@ -105,9 +105,9 @@ void UITheme::setTheme(CrossPointSettings::UI_THEME type) {
   }
 #if FREEINK_DEVICE_METALIO_EINK4_PLUS
   // 84–96 px is about 7–8 mm on the 4.7-inch panel.
-  currentMetrics.contentSidePadding = 28;
-  currentMetrics.listRowHeight = 78;
-  currentMetrics.listWithSubtitleRowHeight = 98;
+  currentMetrics.contentSidePadding = 24;
+  currentMetrics.listRowHeight = 68;
+  currentMetrics.listWithSubtitleRowHeight = 84;
   currentMetrics.menuRowHeight = 84;
   currentMetrics.menuSpacing = 12;
   currentMetrics.tabBarHeight = 84;

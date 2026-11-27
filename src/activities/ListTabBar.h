@@ -15,4 +15,6 @@ constexpr int16_t HEIGHT = static_cast<int16_t>(PanelMetrics::capped(54, 34));
 freeink::ui::TabBarProps props(UiAppHost::UiScreen& screen, const freeink::ui::TabItem* tabs, uint8_t count,
                                freeink::ui::ActionId action, bool barFocused);
 
+void drawMetalio(UiAppHost::UiScreen& screen, freeink::ui::Rect rect, const freeink::ui::TabBarProps& props);
+
 }  // namespace ListTabBar

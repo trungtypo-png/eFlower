@@ -48,8 +48,13 @@ class FlowerTheme : public LyraTheme {
  public:
   static constexpr int kHeroCoverW = 260;
   static constexpr int kHeroCoverH = 380;
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  static constexpr int kShelfCoverW = 196;
+  static constexpr int kShelfCoverH = 240;
+#else
   static constexpr int kShelfCoverW = 192;
   static constexpr int kShelfCoverH = 276;
+#endif
 
   HomeNavigation getHomeNavigation() const override { return HomeNavigation::Carousel; }
   std::vector<std::pair<int, int>> getCoverThumbSizes(int /*coverHeight*/) const override {

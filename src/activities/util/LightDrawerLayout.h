@@ -8,6 +8,9 @@
 
 #include "components/icons/moonIcons.h"
 #include "components/icons/sunIcons.h"
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+#include "components/icons/metalioNav.h"
+#endif
 
 // The light drawer's layout, kept out of FrontlightPanelActivity so that it needs FreeInkUI and nothing else of the
 // firmware's: the activity draws it, and test/light_drawer_layout lays it out at each lit board's size.
@@ -94,8 +97,20 @@ inline int16_t sheetHeight(const fui::DrawTarget& target, const fui::ThemeTokens
   return static_cast<int16_t>(height);
 }
 
-inline fui::BitmapRef sunIcon(const bool on) { return fui::bitmapFromIcon(on ? icon_sun_filled_32 : icon_sun_32); }
-inline fui::BitmapRef moonIcon(const bool on) { return fui::bitmapFromIcon(on ? icon_moon_filled_32 : icon_moon_32); }
+inline fui::BitmapRef sunIcon(const bool on) {
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  return on ? MetalioNavIcons::sunActive : MetalioNavIcons::sun;
+#else
+  return fui::bitmapFromIcon(on ? icon_sun_filled_32 : icon_sun_32);
+#endif
+}
+inline fui::BitmapRef moonIcon(const bool on) {
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  return on ? MetalioNavIcons::moonActive : MetalioNavIcons::moon;
+#else
+  return fui::bitmapFromIcon(on ? icon_moon_filled_32 : icon_moon_32);
+#endif
+}
 
 template <typename ScreenT>
 void build(ScreenT& screen, const Model& model, const Metrics& metrics, const int16_t height) {

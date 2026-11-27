@@ -5,6 +5,7 @@
 #include <HalDisplay.h>
 #include <Logging.h>
 
+#include <cstdio>
 #include <cstring>
 
 #include "CrossPointSettings.h"
@@ -15,24 +16,32 @@
 #include "SettingsSubmenuActivity.h"
 #include "TouchUi.h"
 #include "UiFontScale.h"
+#include "UiLanguage.h"
 #include "activities/RenderLock.h"
+#include "activities/ListTabBar.h"
 #include "components/UITheme.h"
+#include "components/themes/MetalioStyle.h"
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+#include "activities/SliderPickerActivity.h"
+#include "components/icons/metalioNav.h"
+#include "components/themes/MetalioSettingsStyle.h"
+#include "tts/TtsSettingsStore.h"
+#endif
 #include "fontIds.h"
 #include "network/OtaBootSwitch.h"
 
 namespace fui = freeink::ui;
 
 namespace {
-constexpr int kHeaderHeight = 110;
-constexpr int kHeaderInset = 20;
-constexpr int kBackWidth = 150;
-constexpr int kBackHeight = 66;
-constexpr int kBackTop = 36;
 constexpr int kBottomInset = 12;
 }  // namespace
 
 bool SettingsActivity::isRowSelectable(const int index) const {
   return index >= 0 && index < settingsCount && !(*currentSettings)[index].isSeparator;
+}
+
+bool SettingsActivity::activatesOnFirstTap(const int index) const {
+  return isRowSelectable(index) && (*currentSettings)[index].cyclesOnTap();
 }
 
 bool SettingsActivity::releaseBuriedState() {
@@ -63,11 +72,6 @@ void SettingsActivity::onEnter() {
   // and tab actions, points the screen at buildScreen(), and puts focus on the bar.
   enterCategory(0);
   TabbedUiListActivity::onEnter();
-  if (BoardConfig::isMetalioEInk4Plus()) {
-    app.on(
-        ACTION_USER + 1,
-        [](const fui::ActionEvent&, void* user) { static_cast<SettingsActivity*>(user)->onBackFromTabs(); }, this);
-  }
   // Another tab when asked for one (the serial CMD:ACT:SETTINGS:<tab>), the way a tap on it goes.
   if (initialTab > 0) selectTab(initialTab);
 }
@@ -205,7 +209,15 @@ void SettingsActivity::buildRows() {
 
   addToMoved(readerSettings, SettingInfo::Action(StrId::STR_CUSTOMISE_STATUS_BAR, SettingAction::CustomiseStatusBar));
 
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  auto language = SettingInfo::DynamicEnum(
+      StrId::STR_LANGUAGE, {}, [](const void*) -> uint8_t { return I18N.getLanguage() == Language::VI; },
+      [](void*, uint8_t value) { UiLanguage::apply(value == 1 ? Language::VI : Language::EN); });
+  language.enumLabels = {I18N.getLanguageName(Language::EN), I18N.getLanguageName(Language::VI)};
+  addToMoved(systemSettings, std::move(language));
+#else
   addToMoved(systemSettings, SettingInfo::Action(StrId::STR_LANGUAGE, SettingAction::Language));
+#endif
   addToMoved(systemSettings, SettingInfo::Action(StrId::STR_KEYBOARD_LAYOUTS, SettingAction::KeyboardLayouts));
   addToMoved(systemSettings, std::move(SettingInfo::Action(StrId::STR_WIFI_NETWORKS, SettingAction::Network)
                                            .withSubcategory(StrId::STR_MENU_SYS_NETWORK)));
@@ -218,8 +230,10 @@ void SettingsActivity::buildRows() {
   addToMoved(systemSettings, std::move(SettingInfo::Action(StrId::STR_WEATHER_SETTINGS, SettingAction::Weather)
                                            .withSubcategory(StrId::STR_MENU_SYS_TOOLS)));
 #if FREEINK_CAP_AUDIO
+#if !FREEINK_DEVICE_METALIO_EINK4_PLUS
   addToMoved(systemSettings, std::move(SettingInfo::Action(StrId::STR_TTS_SETTINGS, SettingAction::TtsSettings)
                                            .withSubcategory(StrId::STR_MENU_SYS_TOOLS)));
+#endif
 #endif
   // Every file on the card, images and sidecars included. Housekeeping rather than reading, so it
   // lives here and not on Home, whose browser lists only books.
@@ -266,13 +280,55 @@ void SettingsActivity::buildRows() {
                                            .withSubcategory(StrId::STR_MENU_SYS_SYSTEM)));
 
 #if FREEINK_CAP_AUDIO
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  TTS_SETTINGS.ensureLoaded();
+  ttsSettings.push_back(SettingInfo::Action(StrId::STR_TTS_VOICE, SettingAction::TtsVoice)
+                            .withSubcategory(StrId::STR_METALIO_VOICE_GROUP)
+                            .withDisplayGetter([](void*) { return TTS_SETTINGS.getVoice(); }));
+  ttsSettings.push_back(SettingInfo::Action(StrId::STR_TTS_SPEED, SettingAction::TtsSpeed)
+                            .withSubcategory(StrId::STR_METALIO_VOICE_GROUP)
+                            .withDisplayGetter([](void*) { return TTS_SETTINGS.getSpeedString(); }));
+  ttsSettings.push_back(SettingInfo::Action(StrId::STR_TTS_AUDIO_OUTPUT, SettingAction::TtsOutput)
+                            .withSubcategory(StrId::STR_METALIO_PLAYBACK_GROUP)
+                            .withDisplayGetter([](void*) {
+                              const auto label = TTS_SETTINGS.getOutputMode() == TtsSettingsStore::OUTPUT_BLUETOOTH
+                                                     ? StrId::STR_TTS_BT_SPEAKER
+                                                     : StrId::STR_TTS_SPEAKER;
+                              return std::string(I18N.get(label));
+                            }));
+  ttsSettings.push_back(SettingInfo::DynamicToggle(StrId::STR_TTS_AUTO_PREFETCH,
+                            [](const void*) -> uint8_t { return TTS_SETTINGS.getAutoPrefetchChapter(); },
+                            [](void*, uint8_t value) {
+                              TTS_SETTINGS.setAutoPrefetchChapter(value);
+                              TTS_SETTINGS.saveToFile();
+                            }).withSubcategory(StrId::STR_METALIO_PLAYBACK_GROUP));
+  ttsSettings.push_back(SettingInfo::DynamicToggle(StrId::STR_TTS_CHAPTER_END_CHIME,
+                            [](const void*) -> uint8_t { return TTS_SETTINGS.getAnnounceChapterEnd(); },
+                            [](void*, uint8_t value) {
+                              TTS_SETTINGS.setAnnounceChapterEnd(value);
+                              TTS_SETTINGS.saveToFile();
+                            }).withSubcategory(StrId::STR_METALIO_PLAYBACK_GROUP));
+  ttsSettings.push_back(SettingInfo::Action(StrId::STR_TTS_ACCOUNT, SettingAction::TtsAccount)
+                            .withSubcategory(StrId::STR_METALIO_SERVICE_GROUP));
+  ttsSettings.push_back(SettingInfo::Action(StrId::STR_METALIO_ADVANCED_AUDIO, SettingAction::TtsSettings)
+                            .withSubcategory(StrId::STR_METALIO_SERVICE_GROUP));
+#else
   addToMoved(ttsSettings, std::move(SettingInfo::Action(StrId::STR_TTS_SETTINGS, SettingAction::TtsSettings)
                                         .withSubcategory(StrId::STR_CAT_TTS)));
+#endif
   SettingInfo::groupRows(ttsSettings, submenuData);
 #endif
 
   // Each tab ends up holding exactly the rows it will show, grouped under its headings; the same
   // goes for each submenu's own rows.
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  for (auto& item : displaySettings) {
+    if (item.submenu == StrId::STR_MENU_DISP_REFRESH || item.submenu == StrId::STR_MENU_DISP_LIGHT) {
+      item.subcategory = item.submenu;
+      item.submenu = StrId::STR_NONE_OPT;
+    }
+  }
+#endif
   SettingInfo::groupRows(displaySettings, submenuData);
   SettingInfo::groupRows(readerSettings, submenuData);
   SettingInfo::groupRows(controlsSettings, submenuData);
@@ -321,7 +377,32 @@ void SettingsActivity::activateIndex(const int index) {
   const auto& setting = (*currentSettings)[index];
   if (setting.isSeparator) return;
 
-  if (setting.usesSelectorActivity) {
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  if (setting.action == SettingAction::TtsSpeed) {
+    SliderPickerActivity::Config config{};
+    config.titleId = StrId::STR_TTS_SPEED;
+    config.hintId = StrId::STR_NONE_OPT;
+    config.minValue = 50;
+    config.maxValue = 200;
+    config.initialValue = TTS_SETTINGS.getSpeedX100();
+    config.formatValue = [](int value) {
+      char rating[16];
+      snprintf(rating, sizeof(rating), "%d.%02dx", value / 100, value % 100);
+      return std::string(rating);
+    };
+    startActivityForResult(std::make_unique<SliderPickerActivity>(renderer, mappedInput, std::move(config)),
+                           [this](const ActivityResult& result) {
+                             const auto* speed = std::get_if<PercentResult>(&result.data);
+                             if (!result.isCancelled && speed) {
+                               TTS_SETTINGS.setSpeedX100(static_cast<uint16_t>(speed->percent));
+                               TTS_SETTINGS.saveToFile();
+                             }
+                             requestUpdate();
+                           });
+    return;
+  }
+#endif
+  if (setting.opensSelector()) {
     auto selector = createSelectorActivity(setting, renderer, mappedInput);
     if (selector) {
       const auto previousTheme = SETTINGS.uiTheme;
@@ -435,32 +516,63 @@ void SettingsActivity::materializeListWindow() {
     row.actionValue = static_cast<int16_t>(index);
     row.enabled = !setting.isSeparator;
     row.isHeader = setting.isSeparator;
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+    MetalioSettingsStyle::setActionChevron(row);
+    row.boxCorners = (index == windowFirst || (index > 0 && (*currentSettings)[index - 1].isSeparator))
+                         ? fui::CornersTop
+                         : 0;
+    if (index + 1 == currentSettings->size() || (*currentSettings)[index + 1].isSeparator) {
+      row.boxCorners |= fui::CornersBottom;
+    }
+#endif
   }
 }
 
 void SettingsActivity::buildScreen(UiScreen& screen) {
   if (BoardConfig::isMetalioEInk4Plus()) {
     const Rect header = settingsHeaderRect();
-    screen.setContentMarginFromScreen(fui::Insets{static_cast<int16_t>(header.y + header.height), 0, kBottomInset, 0});
-    if (mappedInput.hasTouch() && mappedInput.touchEventsEnabled()) {
-      fui::ButtonProps back;
-      back.action = ACTION_USER + 1;
-      back.label = tr(STR_BACK);
-      back.inputMask = fui::InputTouch;
-      back.text = screen.theme().bodyText;
-      back.radius = 8;
-      screen.button(back, fui::Rect{static_cast<int16_t>(header.x + kHeaderInset),
-                                    static_cast<int16_t>(header.y + kBackTop), kBackWidth, kBackHeight});
-    }
+    screen.setContentMarginFromScreen(fui::Insets{static_cast<int16_t>(header.y + header.height + 10),
+                                                 MetalioStyle::sideInset, kBottomInset, MetalioStyle::sideInset});
+    auto background = screen.frame().screen();
+    background.y = static_cast<int16_t>(header.y + header.height);
+    background.height = static_cast<int16_t>(screen.frame().screen().bottom() - background.y);
+    screen.target().fill(background, MetalioStyle::canvas);
   } else {
     // Classic reserves a line for the firmware version above the footer strip.
     layoutListArea(screen, 0, 0, /*spacer=*/false, CROSSPOINT_VERSION);
   }
 
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  constexpr fui::BitmapRef icons[] = {MetalioNavIcons::display, MetalioNavIcons::book, MetalioNavIcons::control,
+                                      MetalioNavIcons::system, MetalioNavIcons::listen};
+  fui::TabItem tabs[categoryCount]{};
+  for (int slot = 0; slot < categoryCount; ++slot) {
+    tabs[slot].label = slot == 4 ? tr(STR_METALIO_LISTEN) : tabLabel(slot);
+    tabs[slot].icon = icons[slot];
+    tabs[slot].value = static_cast<int16_t>(slot);
+    tabs[slot].selected = slot == selectedTab();
+  }
+  auto tabProps = ListTabBar::props(screen, tabs, categoryCount, ACTION_USER, tabsFocused());
+  tabProps.text = screen.theme().smallText;
+  ListTabBar::drawMetalio(screen, screen.takeTop(tabBarHeight()), tabProps);
+#else
   buildTabBar(screen);
+#endif
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  const Rect header = settingsHeaderRect();
+  screen.setContentMarginFromScreen({
+      static_cast<int16_t>(header.y + header.height + 10 + tabBarHeight() + 14), 0, kBottomInset, 0});
+#else
   screen.spacer(static_cast<int16_t>(UITheme::getInstance().getMetrics().verticalSpacing));
+#endif
 
   auto props = listProps(screen);
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  MetalioSettingsStyle::apply(props, screen.theme().bodyText);
+  props.rowInset = MetalioStyle::sideInset;
+  props.scrollIndicatorInset = 3;
+  props.scrollIndicatorWidth = 3;
+#endif
   props.count = static_cast<uint16_t>(settingsCount);
   syncListViewport(screen, props);
   materializeListWindow();
@@ -472,7 +584,11 @@ void SettingsActivity::buildScreen(UiScreen& screen) {
 }
 
 int16_t SettingsActivity::tabBarHeight() const {
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  return MetalioStyle::tabBarHeight;
+#else
   return static_cast<int16_t>(UITheme::getInstance().getMetrics().tabBarHeight);
+#endif
 }
 
 void SettingsActivity::onBackFromTabs() {
@@ -480,12 +596,7 @@ void SettingsActivity::onBackFromTabs() {
   onGoHome();
 }
 
-Rect SettingsActivity::settingsHeaderRect() const {
-  if (!BoardConfig::isMetalioEInk4Plus()) return listHeaderRect();
-  Rect header = UITheme::getHeaderRect(renderer, false, false);
-  header.height = kHeaderHeight;
-  return header;
-}
+Rect SettingsActivity::settingsHeaderRect() const { return listHeaderRect(); }
 
 void SettingsActivity::drawChrome() {
   const Rect header = settingsHeaderRect();
@@ -494,20 +605,7 @@ void SettingsActivity::drawChrome() {
     return;
   }
 
-  GUI.drawHeader(renderer, header, nullptr);
-  const int titleX =
-      header.x + kHeaderInset + (mappedInput.hasTouch() && mappedInput.touchEventsEnabled() ? kBackWidth + 16 : 0);
-  const int titleY = header.y + kBackTop + (kBackHeight - renderer.getLineHeight(UI_12_FONT_ID)) / 2;
-  const auto title = renderer.truncatedText(UI_12_FONT_ID, tr(STR_SETTINGS_TITLE),
-                                            header.x + header.width - kHeaderInset - titleX, EpdFontFamily::BOLD);
-  renderer.drawText(UI_12_FONT_ID, titleX, titleY, title.c_str(), true, EpdFontFamily::BOLD);
-  constexpr int batteryReserve = 112;
-  const auto version = renderer.truncatedText(SMALL_FONT_ID, CROSSPOINT_VERSION, header.width / 2);
-  renderer.drawText(SMALL_FONT_ID,
-                    header.x + header.width - batteryReserve - renderer.getTextWidth(SMALL_FONT_ID, version.c_str()),
-                    header.y + 5, version.c_str());
-  const int ruleY = header.y + header.height - 2;
-  renderer.drawLine(header.x, ruleY, header.x + header.width - 1, ruleY, 2, true);
+  GUI.drawHeader(renderer, header, tr(STR_SETTINGS_TITLE));
 }
 
 const char* SettingsActivity::footerConfirmLabel() const {

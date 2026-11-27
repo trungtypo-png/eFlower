@@ -3,9 +3,14 @@
 #include <Logging.h>
 
 #include "UiAppHelpers.h"
+#include "UiFontScale.h"
 
 UiAppHost::UiAppHost(const GfxRenderer& renderer)
-    : uiTarget(makeUiTarget(renderer)), app(uiTarget, uiTarget.deviceContext()) {}
+    : uiTarget(makeUiTarget(renderer)), app(uiTarget, uiTarget.deviceContext()) {
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  uiTarget.setFont(freeink::ui::GfxRendererTarget::FONT_LABEL, FIT_SMALL_FONT_ID);
+#endif
+}
 
 void UiAppHost::resetUi() {
   uiReady = false;

@@ -67,6 +67,7 @@ class SettingsActivity final : public TabbedUiListActivity {
   int listCount() const override { return settingsCount; }
   void buildScreen(UiScreen& screen) override;
   void activateIndex(int index) override;
+  bool activatesOnFirstTap(int index) const override;
   int tabCount() const override { return categoryCount; }
   const char* tabLabel(int slot) const override { return I18N.get(categoryNames[slot]); }
   [[nodiscard]] int16_t tabBarHeight() const override;

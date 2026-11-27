@@ -11,7 +11,12 @@
 #include "MappedInputManager.h"
 #include "OpdsServerStore.h"
 #include "SilentRestart.h"
+#include "components/icons/metalioNav.h"
 #include "components/icons/networkModeIcons.h"
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+#include "components/UITheme.h"
+#include "components/themes/MetalioSettingsStyle.h"
+#endif
 
 namespace fui = freeink::ui;
 
@@ -95,14 +100,25 @@ void handOff(const NetworkMode mode) {
   }
 }
 
-// A 32 px icon from networkModeIcons.h as the bitmap a list row draws (Mask1: bit 0 = ink).
-fui::BitmapRef rowIcon(const uint8_t* bits) {
+fui::BitmapRef rowIcon(const ModeRow& row) {
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  switch (row.mode) {
+    case NetworkMode::JOIN_NETWORK: return MetalioNavIcons::wifi;
+    case NetworkMode::CONNECT_CALIBRE: return MetalioNavIcons::library;
+    case NetworkMode::OPDS_BROWSER: return MetalioNavIcons::book;
+    case NetworkMode::CREATE_HOTSPOT: return MetalioNavIcons::hotspot;
+    case NetworkMode::USB_SERIAL: return MetalioNavIcons::transfer;
+    case NetworkMode::USB_DRIVE: return MetalioNavIcons::usb;
+  }
+  return {};
+#else
   fui::BitmapRef icon;
-  icon.data = bits;
+  icon.data = row.icon;
   icon.width = 32;
   icon.height = 32;
   icon.format = fui::BitmapFormat::Mask1;
   return icon;
+#endif
 }
 }  // namespace
 
@@ -114,7 +130,10 @@ NetworkModeSelectionActivity::NetworkModeSelectionActivity(GfxRenderer& renderer
     fui::ListItem item;
     item.label = I18N.get(row.label);
     item.subtitle = I18N.get(row.desc);
-    item.icon = rowIcon(row.icon);
+    item.icon = rowIcon(row);
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+    item.valueIcon = &MetalioNavIcons::chevron;
+#endif
     item.actionValue = static_cast<int16_t>(rowCount);
     rowItems[rowCount] = item;
     rowModes[rowCount] = row.mode;
@@ -162,8 +181,19 @@ void NetworkModeSelectionActivity::activateIndex(const int index) {
 }
 
 void NetworkModeSelectionActivity::buildScreen(UiScreen& screen) {
-  layoutListArea(screen);
   auto props = listProps(screen);
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  const auto header = listHeaderRect();
+  const auto top = static_cast<int16_t>(header.y + header.height);
+  MetalioSettingsStyle::drawCanvas(screen.target(), screen.frame().screen(), top);
+  screen.setContentMarginFromScreen(
+      fui::Insets{static_cast<int16_t>(top + 16), MetalioStyle::sideInset, 16, MetalioStyle::sideInset});
+  MetalioSettingsStyle::applyEditorialList(props, 88);
+  props.rowInset = 0;
+  props.iconSize = MetalioNavIcons::iconSize;
+#else
+  layoutListArea(screen);
+#endif
   props.items = rowItems;
   props.count = static_cast<uint16_t>(rowCount);
   props.subtitleText = screen.theme().smallText;
