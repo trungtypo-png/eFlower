@@ -1,6 +1,6 @@
 <p align="center"><img src="docs/images/eflower/eflower-logo.png" width="160" alt="eFlower logo"></p>
 
-# eFlower for Metalio E-Ink4 Plus
+# eFlower reader for Metalio 4 Plus
 
 eFlower is custom e-reader firmware for the **Metalio E-Ink4 Plus** with **on-device text-to-speech for EPUBs**. It is based on [Witch(hunt) Reader](https://github.com/jpirnay/witchhunt-reader) and [CrossPoint Reader](https://github.com/crosspoint-reader/crosspoint-reader), and supports EPUB, TXT, Markdown, and XTC with CSS layout, OpenType shaping, RTL, and vertical CJK text.
 
