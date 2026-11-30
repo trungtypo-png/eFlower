@@ -106,14 +106,13 @@ void TtsSettingsActivity::buildScreen(UiScreen& screen) {
 #if FREEINK_DEVICE_METALIO_EINK4_PLUS
   const auto header = listHeaderRect();
   const auto top = static_cast<int16_t>(header.y + header.height);
-  MetalioSettingsStyle::drawCanvas(screen.target(), screen.frame().screen(), top);
-  constexpr auto inset = MetalioStyle::sideInset;
-  screen.setContentMarginFromScreen({static_cast<int16_t>(top + 16), inset, 16, inset});
+  auto background = screen.frame().screen();
+  background.height = static_cast<int16_t>(background.bottom() - top);
+  background.y = top;
+  screen.target().fill(background, MetalioStyle::canvas);
+  screen.setContentMarginFromScreen({static_cast<int16_t>(top + 10), 0, 16, 0});
   MetalioSettingsStyle::apply(props, screen.theme().bodyText);
-  props.rowInset = 0;
-  props.rowHeight = 78;
-  props.rowPaddingY = 12;
-  props.headerRowHeight = 36;
+  props.rowInset = MetalioStyle::sideInset;
 
   const int voiceStart = readerQuickMode_ ? 0 : 1;
   const int playbackStart = readerQuickMode_ ? 3 : 6;
@@ -127,8 +126,14 @@ void TtsSettingsActivity::buildScreen(UiScreen& screen) {
     if (i + 1 == voiceStart || i + 1 == playbackStart || i + 1 == serviceStart || i + 1 == rowCount_) {
       row.boxCorners |= freeink::ui::CornersBottom;
     }
-    if (!activatesOnFirstTap(i)) {
-      row.valueIcon = &MetalioNavIcons::chevron;
+    if (!readerQuickMode_ && i >= 6 && i <= 8) {
+      row.toggle = true;
+      row.toggleChecked = i == 6 ? TTS_SETTINGS.getAnnounceChapterEnd()
+                                 : i == 7 ? TTS_SETTINGS.getAutoPrefetchChapter() : TTS_SETTINGS.getAiKeyForTts();
+      row.subtitle = nullptr;
+    } else if (readerQuickMode_ || i != 10) {
+      row.value = row.subtitle;
+      row.subtitle = nullptr;
     }
   }
 #else
@@ -171,7 +176,7 @@ void TtsSettingsActivity::activateIndex(const int index) {
                                [this](const ActivityResult& r) {
                                  if (!r.isCancelled) {
                                    if (const auto* res = std::get_if<PercentResult>(&r.data)) {
-                                     TTS_SETTINGS.setSpeedX100(static_cast<uint16_t>(res->percent));
+                                     TtsEngine::getInstance().setSpeedX100(static_cast<uint16_t>(res->percent));
                                      TTS_SETTINGS.saveToFile();
                                    }
                                  }
@@ -230,7 +235,7 @@ void TtsSettingsActivity::activateIndex(const int index) {
                              [this](const ActivityResult& r) {
                                if (!r.isCancelled) {
                                  if (const auto* res = std::get_if<PercentResult>(&r.data)) {
-                                   TTS_SETTINGS.setSpeedX100(static_cast<uint16_t>(res->percent));
+                                   TtsEngine::getInstance().setSpeedX100(static_cast<uint16_t>(res->percent));
                                    TTS_SETTINGS.saveToFile();
                                  }
                                }

@@ -10,9 +10,9 @@ class MappedInputManager;
 
 class UiAppHost {
  public:
-  // Up to 32 interactions on a screen (tall lists on 1216 px panels) and 8 action handlers:
-  // the light drawer has seven. FreeInkApp::on() drops a handler past the cap without a sign, so renderUi() logs it.
-  using UiApp = freeink::ui::FreeInkApp<32, 8>;
+  // Up to 32 interactions on a screen (tall lists on 1216 px panels) and 16 action handlers:
+  // the light + TTS drawer uses up to 13.
+  using UiApp = freeink::ui::FreeInkApp<32, 16>;
   using UiScreen = UiApp::ScreenType;
 
   explicit UiAppHost(const GfxRenderer& renderer);

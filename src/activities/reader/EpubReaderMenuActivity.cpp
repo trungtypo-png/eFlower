@@ -99,9 +99,10 @@ EpubReaderMenuActivity::EpubReaderMenuActivity(
     const int8_t initialFontSizeNormalizationOverride, const int8_t initialInlineFootnotePreviewsOverride,
     const int8_t initialLineSpacingOverride, const int8_t initialVerticalTextOverride,
     const int8_t initialPublisherFontsOverride, const bool verticalAllowed, const bool hasStarredPages,
-    const bool isCurrentPageStarred, const bool hasPrintedPages)
+    const bool isCurrentPageStarred, const bool hasPrintedPages, const uint8_t initialAutoTurnSeconds)
     : TabbedUiListActivity("EpubReaderMenu", renderer, mappedInput),
       currentPageStarred(isCurrentPageStarred),
+      autoTurnSeconds(initialAutoTurnSeconds),
       pendingOrientation(currentOrientation),
       pendingEmbeddedStyleOverride(initialEmbeddedStyleOverride),
       pendingImageRenderingOverride(initialImageRenderingOverride),

@@ -190,11 +190,15 @@ void SettingsActivity::buildRows() {
   controlsSettings.insert(controlsSettings.begin(), SettingInfo::Separator(StrId::STR_MENU_BTN_PHYSICAL));
 #endif
 
-  // Button Actions overview lives at the end of the Button Actions section (same subcategory as
-  // the per-button submenus, so no new separator is inserted).
-  addToMoved(controlsSettings,
-             std::move(SettingInfo::Action(StrId::STR_BTN_ACTIONS_OVERVIEW, SettingAction::ButtonActionsOverview)
-                           .withSubcategory(StrId::STR_MENU_BTN_ACTIONS)));
+  auto buttonOverview = SettingInfo::Action(StrId::STR_BTN_ACTIONS_OVERVIEW, SettingAction::ButtonActionsOverview);
+  buttonOverview.withSubcategory(StrId::STR_MENU_BTN_ACTIONS);
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  const auto lastButtonAction = std::find_if(controlsSettings.rbegin(), controlsSettings.rend(),
+                                            [](const SettingInfo& row) { return row.submenu == StrId::STR_MENU_BTN_COMBOS; });
+  controlsSettings.insert(lastButtonAction.base(), std::move(buttonOverview));
+#else
+  addToMoved(controlsSettings, std::move(buttonOverview));
+#endif
 
 #if CP_TOUCH_UI
   // The same thing for touch: where the zones are and what each currently does. Sits beside

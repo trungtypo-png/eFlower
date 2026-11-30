@@ -32,6 +32,12 @@ constexpr fui::ActionId ACTION_BRIGHTNESS_STEP = 4;
 constexpr fui::ActionId ACTION_WARMTH_STEP = 5;
 constexpr fui::ActionId ACTION_DISMISS = 6;
 constexpr fui::ActionId ACTION_DARK_MODE = 7;
+constexpr fui::ActionId ACTION_TTS_PLAY_PAUSE = 8;
+constexpr fui::ActionId ACTION_TTS_OUTPUT = 9;
+constexpr fui::ActionId ACTION_TTS_VOLUME = 10;
+constexpr fui::ActionId ACTION_TTS_VOLUME_STEP = 11;
+constexpr fui::ActionId ACTION_TTS_JUMP_BACK = 12;
+constexpr fui::ActionId ACTION_TTS_SPEED_STEP = 13;
 
 // What the drawer shows. The labels are the caller's, already translated.
 struct Model {
@@ -44,6 +50,17 @@ struct Model {
   const char* brightnessLabel = nullptr;
   const char* warmthLabel = nullptr;
   const char* backLabel = nullptr;
+  bool hasTtsCard = false;
+  bool ttsActive = false;
+  bool ttsPaused = false;
+  bool ttsBtOutput = false;
+  uint8_t ttsVolume = 70;
+  uint16_t ttsSpeedX100 = 100;
+  const char* ttsPlayLabel = nullptr;
+  const char* ttsOutputLabel = nullptr;
+  const char* ttsVolumeLabel = nullptr;
+  const char* ttsSpeedLabel = nullptr;
+  const char* ttsJumpBackLabel = nullptr;
 };
 
 struct Metrics {
@@ -88,6 +105,12 @@ inline int16_t sheetHeight(const fui::DrawTarget& target, const fui::ThemeTokens
   height += row + theme.spaceMd;
   // The warmth row, or the line of switches; Screen::sliderRow() and takeTop() below both leave spaceMd after it.
   height += (model.hasWarmth ? row : metrics.controlHeight) + theme.spaceMd;
+  if (model.hasTtsCard) {
+    height += metrics.controlHeight + theme.spaceMd;
+    height += row + theme.spaceMd;
+    if (model.ttsSpeedLabel) height += metrics.controlHeight + theme.spaceMd;
+    if (model.ttsJumpBackLabel) height += metrics.controlHeight + theme.spaceMd;
+  }
   if (model.backLabel) height += metrics.controlHeight + theme.spaceMd;
   height += theme.spaceLg;
   // Screen::sheet() takes the grabber band out of the height it is given (sheetContentRect), so it is added back
@@ -172,6 +195,63 @@ void build(ScreenT& screen, const Model& model, const Metrics& metrics, const in
     toggle.action = ACTION_DARK_MODE;
     toggle.icon = moonIcon(model.dark);
     screen.button(toggle, fui::Rect{static_cast<int16_t>(line.right() - half), line.y, half, line.height});
+  }
+  if (model.hasTtsCard) {
+    const fui::Rect line = screen.takeTop(metrics.controlHeight, theme.spaceMd);
+    const int16_t half = static_cast<int16_t>((line.width - theme.spaceMd) / 2);
+    fui::ButtonProps btn;
+    btn.styles = fui::sliderRowStepStyles(fui::resolveRadius(theme.controlRadius, 18));
+    btn.inputMask = fui::InputTouch;
+    btn.text = theme.smallText;
+    btn.text.bold = true;
+    btn.action = ACTION_TTS_PLAY_PAUSE;
+    btn.label = model.ttsPlayLabel;
+    screen.button(btn, fui::Rect{line.x, line.y, half, line.height});
+
+    btn.action = ACTION_TTS_OUTPUT;
+    btn.label = model.ttsOutputLabel;
+    screen.button(btn, fui::Rect{static_cast<int16_t>(line.right() - half), line.y, half, line.height});
+
+    fui::SliderRowProps vol;
+    vol.label = model.ttsVolumeLabel;
+    snprintf(value, sizeof(value), "%u%%", static_cast<unsigned>(model.ttsVolume));
+    vol.value = value;
+    vol.sliderValue = model.ttsVolume;
+    vol.sliderAction = ACTION_TTS_VOLUME;
+    vol.decrement = ACTION_TTS_VOLUME_STEP;
+    vol.increment = ACTION_TTS_VOLUME_STEP;
+    screen.sliderRow(vol, metrics.controlHeight);
+
+    if (model.ttsSpeedLabel) {
+      fui::StepperRowProps spd;
+      spd.row.label = model.ttsSpeedLabel;
+      spd.row.labelText = theme.smallText;
+      spd.row.labelText.bold = true;
+      spd.row.valueText = theme.bodyText;
+      spd.row.valueText.bold = true;
+      spd.row.sidePadding = 0;
+      snprintf(value, sizeof(value), "%u.%02ux", static_cast<unsigned>(model.ttsSpeedX100 / 100),
+               static_cast<unsigned>(model.ttsSpeedX100 % 100));
+      spd.value = value;
+      spd.widestValue = "2.00x";
+      spd.decrement = ACTION_TTS_SPEED_STEP;
+      spd.increment = ACTION_TTS_SPEED_STEP;
+      spd.buttonWidth = metrics.controlHeight;
+      spd.buttonHeight = metrics.controlHeight;
+      spd.buttonStyles = fui::sliderRowStepStyles(fui::resolveRadius(theme.controlRadius, 18));
+      fui::stepperRow(screen.frame(), screen.takeTop(metrics.controlHeight, theme.spaceMd), spd);
+    }
+
+    if (model.ttsJumpBackLabel) {
+      fui::ButtonProps jump;
+      jump.styles = fui::sliderRowStepStyles(fui::resolveRadius(theme.controlRadius, 18));
+      jump.inputMask = fui::InputTouch;
+      jump.action = ACTION_TTS_JUMP_BACK;
+      jump.label = model.ttsJumpBackLabel;
+      jump.text = theme.smallText;
+      jump.text.bold = true;
+      screen.button(jump, screen.takeTop(metrics.controlHeight, theme.spaceMd));
+    }
   }
   if (model.backLabel) {
     fui::ButtonProps back;

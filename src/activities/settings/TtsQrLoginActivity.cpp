@@ -9,6 +9,7 @@
 #include <Logging.h>
 #include <SecureHttpClient.h>
 #include <WiFi.h>
+#include <esp_mac.h>
 
 #include <cstdio>
 
@@ -23,9 +24,15 @@
 namespace {
 std::string buildDeviceCode() {
   uint8_t mac[6] = {};
-  WiFi.macAddress(mac);
+  // The Wi-Fi driver may still be off when the QR screen opens.
+  if (esp_read_mac(mac, ESP_MAC_WIFI_STA) != ESP_OK) return {};
   char buf[16];
-  snprintf(buf, sizeof(buf), "MT-%02X%02X%02X", mac[3], mac[4], mac[5]);
+  if ((mac[3] | mac[4] | mac[5]) == 0) {
+    if ((mac[0] | mac[1] | mac[2]) == 0) return {};
+    snprintf(buf, sizeof(buf), "MT-%02X%02X%02X%02X%02X%02X", mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
+  } else {
+    snprintf(buf, sizeof(buf), "MT-%02X%02X%02X", mac[3], mac[4], mac[5]);
+  }
   return std::string(buf);
 }
 }  // namespace
@@ -34,12 +41,17 @@ void TtsQrLoginActivity::onEnter() {
   Activity::onEnter();
   TTS_SETTINGS.ensureLoaded();
   deviceCode_ = buildDeviceCode();
-  const std::string& baseUrl = TTS_SETTINGS.getServerUrl();
-  qrUrl_ = (baseUrl.empty() ? std::string("http://161.118.212.31:8765") : baseUrl) + "/link?device=" + deviceCode_;
-  statusText_ = tr(STR_TTS_QR_CONNECTING);
+  qrUrl_.clear();
   stopRequested_ = false;
   linked_ = false;
   needsRedraw_ = false;
+  if (deviceCode_.empty()) {
+    statusText_ = tr(STR_TTS_QR_INIT_FAIL);
+    requestUpdate();
+    return;
+  }
+  qrUrl_ = TTS_SETTINGS.getServerUrl() + "/link?device=" + deviceCode_;
+  statusText_ = tr(STR_TTS_QR_CONNECTING);
 
   workerRunning_ = true;
   if (xTaskCreatePinnedToCore(workerEntry, "tts_qr", 8192, this, 1, &workerTask_, 0) != pdPASS) {
@@ -101,8 +113,7 @@ void TtsQrLoginActivity::runWorker() {
     }
   }
 
-  std::string baseUrl = TTS_SETTINGS.getServerUrl();
-  if (baseUrl.empty()) baseUrl = "http://161.118.212.31:8765";
+  const std::string baseUrl = TTS_SETTINGS.getServerUrl();
 
   crosspoint::SecureHttpClient http;
   http.setTimeout(10000);
@@ -209,11 +220,11 @@ void TtsQrLoginActivity::render(RenderLock&&) {
   const int h = renderer.getScreenHeight();
   const int qrSize = std::min(w - 120, h - 320);
   const Rect qrRect{(w - qrSize) / 2, metrics.topPadding + metrics.headerHeight + 24, qrSize, qrSize};
-  QrUtils::drawQrCode(renderer, qrRect, urlCopy);
+  if (!urlCopy.empty()) QrUtils::drawQrCode(renderer, qrRect, urlCopy);
 
   const int textY = qrRect.y + qrRect.height + 24;
   const std::string codeLine = std::string(tr(STR_TTS_QR_DEVICE_CODE)) + codeCopy;
-  renderer.drawCenteredText(UI_12_FONT_ID, textY, codeLine.c_str(), true, EpdFontFamily::BOLD);
+  if (!codeCopy.empty()) renderer.drawCenteredText(UI_12_FONT_ID, textY, codeLine.c_str(), true, EpdFontFamily::BOLD);
   renderer.drawCenteredText(UI_10_FONT_ID, textY + 38, statusCopy.c_str());
 
   const auto labels = mappedInput.mapLabels(tr(STR_BACK), "OK", "", "");

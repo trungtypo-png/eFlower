@@ -111,6 +111,12 @@ inline std::vector<StrId> uiThemeChoices() {
   return themes;
 }
 
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+constexpr StrId kBackButtonSubmenu = StrId::STR_BTN_BEZEL_MENU;
+#else
+constexpr StrId kBackButtonSubmenu = StrId::STR_BTN_BACK;
+#endif
+
 // Every settings row in order, built one at a time and handed to `emit`. Nothing here holds the
 // list: see forEachSetting().
 inline void buildSettings(const RowSink& emit) {
@@ -461,6 +467,19 @@ inline void buildSettings(const RowSink& emit) {
                            "inlineFootnotePreviews", StrId::STR_CAT_READER));
 
   // --- Controls ---
+  const auto emitPageTurnButtons = [&] {
+    emit(SettingInfo::Enum(StrId::STR_PAGE_TURN_BUTTONS, &CrossPointSettings::pageTurnButtons,
+                           {StrId::STR_FOLLOW_BOOK, StrId::STR_FIXED}, "pageTurnButtons", StrId::STR_CAT_CONTROLS));
+  };
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  // Keep the system keys configurable without listing them with the five navigation keys.
+  constexpr StrId kSystemKeyCategory = StrId::STR_CAT_SYSTEM;
+  constexpr StrId kConfirmButtonSubmenu = StrId::STR_BTN_BOOT_AI;
+  emitPageTurnButtons();
+#else
+  constexpr StrId kSystemKeyCategory = StrId::STR_CAT_CONTROLS;
+  constexpr StrId kConfirmButtonSubmenu = StrId::STR_BTN_CONFIRM;
+#endif
   // --- Button Actions (short / double / long press per logical button) ---
   // All entries share the same ordered action-label list; the submenu groups them
   // behind a single placeholder row in the device UI.
@@ -469,31 +488,32 @@ inline void buildSettings(const RowSink& emit) {
   emit(SettingInfo::Enum(StrId::STR_BTN_SHORT_PRESS, &CrossPointSettings::btnShortBack,
                          {StrId::STR_BTN_DEF_EXIT_READER}, "btnShortBack", StrId::STR_CAT_CONTROLS)
            .withSubcategory(StrId::STR_MENU_BTN_ACTIONS)
-           .withSubmenu(StrId::STR_BTN_BACK));
+           .withSubmenu(kBackButtonSubmenu));
   emit(SettingInfo::Enum(StrId::STR_BTN_DOUBLE_PRESS, &CrossPointSettings::btnDoubleBack,
                          makeBtnActionOptions(StrId::STR_BTN_DEF_IGNORE), "btnDoubleBack", StrId::STR_CAT_CONTROLS)
-           .withSubmenu(StrId::STR_BTN_BACK)
+           .withSubmenu(kBackButtonSubmenu)
            .withSelectorActivity());
   emit(SettingInfo::Enum(StrId::STR_BTN_LONG_PRESS, &CrossPointSettings::btnLongBack,
                          makeBtnActionOptions(StrId::STR_BTN_DEF_GO_HOME), "btnLongBack", StrId::STR_CAT_CONTROLS)
-           .withSubmenu(StrId::STR_BTN_BACK)
+           .withSubmenu(kBackButtonSubmenu)
            .withSelectorActivity());
   // Confirm's built-in defaults are reader bars / ignore / KOReader sync. Murphy
   // overrides double and long to Back and Sleep because those keys are absent.
   emit(SettingInfo::Enum(StrId::STR_BTN_SHORT_PRESS, &CrossPointSettings::btnShortConfirm,
-                         {StrId::STR_BTN_DEF_READER_BARS}, "btnShortConfirm", StrId::STR_CAT_CONTROLS)
-           .withSubmenu(StrId::STR_BTN_CONFIRM));
+                         {StrId::STR_BTN_DEF_READER_BARS}, "btnShortConfirm", kSystemKeyCategory)
+           .withSubmenu(kConfirmButtonSubmenu));
   emit(SettingInfo::Enum(StrId::STR_BTN_DOUBLE_PRESS, &CrossPointSettings::btnDoubleConfirm,
-                         makeBtnActionOptions(StrId::STR_BTN_DEF_IGNORE), "btnDoubleConfirm", StrId::STR_CAT_CONTROLS)
-           .withSubmenu(StrId::STR_BTN_CONFIRM)
+                         makeBtnActionOptions(StrId::STR_BTN_DEF_IGNORE), "btnDoubleConfirm", kSystemKeyCategory)
+           .withSubmenu(kConfirmButtonSubmenu)
            .withSelectorActivity());
   emit(SettingInfo::Enum(StrId::STR_BTN_LONG_PRESS, &CrossPointSettings::btnLongConfirm,
                          makeBtnActionOptions(StrId::STR_BTN_DEF_KOREADER_SYNC), "btnLongConfirm",
-                         StrId::STR_CAT_CONTROLS)
-           .withSubmenu(StrId::STR_BTN_CONFIRM)
+                         kSystemKeyCategory)
+           .withSubmenu(kConfirmButtonSubmenu)
            .withSelectorActivity());
-  emit(SettingInfo::Enum(StrId::STR_PAGE_TURN_BUTTONS, &CrossPointSettings::pageTurnButtons,
-                         {StrId::STR_FOLLOW_BOOK, StrId::STR_FIXED}, "pageTurnButtons", StrId::STR_CAT_CONTROLS));
+#if !FREEINK_DEVICE_METALIO_EINK4_PLUS
+  emitPageTurnButtons();
+#endif
   // Left button: short=previous page, double=ignore, long=chapter back
   emit(SettingInfo::Enum(StrId::STR_BTN_SHORT_PRESS, &CrossPointSettings::btnShortLeft,
                          makeBtnActionOptions(StrId::STR_BTN_DEF_PREV_PAGE), "btnShortLeft", StrId::STR_CAT_CONTROLS)
@@ -559,17 +579,43 @@ inline void buildSettings(const RowSink& emit) {
                          StrId::STR_CAT_CONTROLS)
            .withSubmenu(kDownBtnSubmenu)
            .withSelectorActivity());
+  const std::vector<StrId> comboActionOptions = {
+      StrId::STR_NONE_OPT,
+      StrId::STR_SCREENSHOT_BUTTON,
+      StrId::STR_BTN_ACT_LIGHT_TOGGLE,
+      StrId::STR_DARK_MODE,
+      StrId::STR_BTN_ACT_FORCE_REFRESH,
+      StrId::STR_BTN_ACT_GO_HOME,
+      StrId::STR_BTN_ACT_SLEEP,
+      StrId::STR_BTN_ACT_TOGGLE_TOUCH_UI,
+      StrId::STR_COMBO_ACT_CONTROL_PANEL,
+  };
+  assert(comboActionOptions.size() == static_cast<size_t>(CrossPointSettings::COMBO_ACTION_COUNT) &&
+         "comboActionOptions must match COMBO_ACTION_COUNT");
+  emit(SettingInfo::Enum(StrId::STR_COMBO_VOL_UP_DOWN, &CrossPointSettings::comboVolUpDown, comboActionOptions,
+                         "comboVolUpDown", StrId::STR_CAT_CONTROLS)
+           .withSubcategory(StrId::STR_MENU_BTN_ACTIONS)
+           .withSubmenu(StrId::STR_MENU_BTN_COMBOS)
+           .withSelectorActivity());
+  emit(SettingInfo::Enum(StrId::STR_COMBO_POWER_VOL_DOWN, &CrossPointSettings::comboPowerVolDown, comboActionOptions,
+                         "comboPowerVolDown", StrId::STR_CAT_CONTROLS)
+           .withSubmenu(StrId::STR_MENU_BTN_COMBOS)
+           .withSelectorActivity());
+  emit(SettingInfo::Enum(StrId::STR_COMBO_POWER_VOL_UP, &CrossPointSettings::comboPowerVolUp, comboActionOptions,
+                         "comboPowerVolUp", StrId::STR_CAT_CONTROLS)
+           .withSubmenu(StrId::STR_MENU_BTN_COMBOS)
+           .withSelectorActivity());
   // Power button: short=ignore, double=ignore, long=sleep (via hold timer, not event system)
   emit(SettingInfo::Enum(StrId::STR_BTN_SHORT_PRESS, &CrossPointSettings::btnShortPower,
-                         makeBtnActionOptions(StrId::STR_BTN_DEF_IGNORE), "btnShortPower", StrId::STR_CAT_CONTROLS)
+                         makeBtnActionOptions(StrId::STR_BTN_DEF_IGNORE), "btnShortPower", kSystemKeyCategory)
            .withSubmenu(StrId::STR_BTN_POWER)
            .withSelectorActivity());
   emit(SettingInfo::Enum(StrId::STR_BTN_DOUBLE_PRESS, &CrossPointSettings::btnDoublePower,
-                         makeBtnActionOptions(StrId::STR_BTN_DEF_IGNORE), "btnDoublePower", StrId::STR_CAT_CONTROLS)
+                         makeBtnActionOptions(StrId::STR_BTN_DEF_IGNORE), "btnDoublePower", kSystemKeyCategory)
            .withSubmenu(StrId::STR_BTN_POWER)
            .withSelectorActivity());
   emit(SettingInfo::Enum(StrId::STR_BTN_LONG_PRESS, &CrossPointSettings::btnLongPower, {StrId::STR_BTN_DEF_SLEEP},
-                         "btnLongPower", StrId::STR_CAT_CONTROLS)
+                         "btnLongPower", kSystemKeyCategory)
            .withSubmenu(StrId::STR_BTN_POWER));
   // --- Gesture actions (reader only) ---
   // Generated from TouchGestures::BINDINGS rather than written out row by row:

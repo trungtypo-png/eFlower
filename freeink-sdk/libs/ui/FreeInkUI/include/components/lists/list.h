@@ -2,6 +2,7 @@
 
 #include "../../FreeInkUICore.h"
 
+#include <algorithm>
 #include <atomic>
 #if __has_include(<BoardConfig.h>)
 #include <BoardConfig.h>
@@ -105,6 +106,8 @@ struct ListProps {
   uint16_t inputMask = InputDefault | InputPrev | InputNext;
   // Optional trailing action exposed for one row after a completed swipe.
   const ListRevealAction *reveal = nullptr;
+  // Optional touch action on a row's existing value icon.
+  ActionId valueIconAction = NO_ACTION;
   TextStyle labelText{};
   TextStyle subtitleText{};
   TextStyle valueText{};
@@ -890,6 +893,20 @@ void list(Frame<MaxInteractions> &frame, Rect rect, const ListProps &props) {
       // The preview takes taps on the part of it that is on screen.
       if (partial)
         hit.height = static_cast<int16_t>(rowArea.bottom() - row.y);
+      if (!partial && !revealed && frame.device().hasTouch && props.valueIconAction != NO_ACTION &&
+          !item.toggle && !item.value && listItemHasValueIcon(item)) {
+        const int16_t iconTapWidth = static_cast<int16_t>(sidePad + props.valueInset + layout.valueWidth + 8);
+        const int16_t tapWidth = std::min<int16_t>(row.width / 2,
+                                                std::max<int16_t>(frame.device().minTouchSize, iconTapWidth));
+        const int16_t x = props.rtl ? row.x : static_cast<int16_t>(row.right() - tapWidth);
+        if (props.rtl) {
+          hit.width = static_cast<int16_t>(hit.right() - (x + tapWidth));
+          hit.x = static_cast<int16_t>(x + tapWidth);
+        } else {
+          hit.width = static_cast<int16_t>(x - hit.x);
+        }
+        frame.hit(Rect{x, row.y, tapWidth, row.height}, props.valueIconAction, item.actionValue, InputTouch, hitState);
+      }
       frame.hit(hit, props.action, item.actionValue, partial ? InputTouch : props.inputMask, hitState);
       if (revealed)
         frame.hit(actionRect, reveal->action, item.actionValue,

@@ -1,5 +1,7 @@
 #include "FrontlightPanelActivity.h"
 
+#include <BoardConfig.h>
+
 #if CP_TOUCH_UI
 
 #include <GfxRenderer.h>
@@ -15,6 +17,11 @@
 #include "components/UIThemeTokens.h"
 #include "components/themes/PanelMetrics.h"
 #include "fontIds.h"
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS && FREEINK_CAP_AUDIO
+#include <I18nKeys.h>
+#include "tts/TtsEngine.h"
+#include "tts/TtsSettingsStore.h"
+#endif
 
 namespace fui = freeink::ui;
 
@@ -49,6 +56,7 @@ FrontlightPanelActivity::FrontlightPanelActivity(GfxRenderer& renderer, MappedIn
 void FrontlightPanelActivity::onEnter() {
   Activity::onEnter();
 
+  closing_ = false;
   brightness = Frontlight.brightness();
   warmth = Frontlight.warmth();
   lightOn = Frontlight.isOn();
@@ -62,6 +70,19 @@ void FrontlightPanelActivity::onEnter() {
   app.on(ACTION_WARMTH_STEP, &FrontlightPanelActivity::onWarmthStepEvent, this);
   app.on(ACTION_DISMISS, &FrontlightPanelActivity::onDismissEvent, this);
   app.on(ACTION_DARK_MODE, &FrontlightPanelActivity::onDarkModeEvent, this);
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS && FREEINK_CAP_AUDIO
+  TTS_SETTINGS.ensureLoaded();
+  ttsVolume_ = TTS_SETTINGS.getVolume();
+  ttsVolumeDirty_ = false;
+  ttsSpeedX100_ = TTS_SETTINGS.getSpeedX100();
+  ttsSpeedDirty_ = false;
+  app.on(ACTION_TTS_PLAY_PAUSE, &FrontlightPanelActivity::onTtsPlayPauseEvent, this);
+  app.on(ACTION_TTS_OUTPUT, &FrontlightPanelActivity::onTtsOutputEvent, this);
+  app.on(ACTION_TTS_VOLUME, &FrontlightPanelActivity::onTtsVolumeEvent, this);
+  app.on(ACTION_TTS_VOLUME_STEP, &FrontlightPanelActivity::onTtsVolumeStepEvent, this);
+  app.on(ACTION_TTS_SPEED_STEP, &FrontlightPanelActivity::onTtsSpeedStepEvent, this);
+  app.on(ACTION_TTS_JUMP_BACK, &FrontlightPanelActivity::onTtsJumpBackEvent, this);
+#endif
   app.setScreen(&FrontlightPanelActivity::panelScreen, this);
   requestUpdate();
 }
@@ -81,6 +102,13 @@ void FrontlightPanelActivity::saveLightSettings() {
     if (lightOnChanged) SETTINGS.frontlightOn = lightOn ? 1 : 0;
     SETTINGS.saveToFile();
   }
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS && FREEINK_CAP_AUDIO
+  if (ttsVolumeDirty_ || ttsSpeedDirty_) {
+    ttsVolumeDirty_ = false;
+    ttsSpeedDirty_ = false;
+    TTS_SETTINGS.saveToFile();
+  }
+#endif
 }
 
 void FrontlightPanelActivity::onExit() {
@@ -132,6 +160,69 @@ void FrontlightPanelActivity::onDarkModeEvent(const fui::ActionEvent&, void* use
   static_cast<FrontlightPanelActivity*>(user)->close();
 }
 
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS && FREEINK_CAP_AUDIO
+void FrontlightPanelActivity::onTtsPlayPauseEvent(const fui::ActionEvent&, void* user) {
+  auto* self = static_cast<FrontlightPanelActivity*>(user);
+  auto& tts = TtsEngine::getInstance();
+  if (tts.isActive()) {
+    tts.togglePause();
+    self->requestUpdate();
+  } else if (tts.isReaderInBook()) {
+    tts.requestReaderAction(TtsEngine::ReaderAction::StartOrToggle);
+    self->close();
+  }
+}
+
+void FrontlightPanelActivity::onTtsOutputEvent(const fui::ActionEvent&, void* user) {
+  auto* self = static_cast<FrontlightPanelActivity*>(user);
+  TTS_SETTINGS.ensureLoaded();
+  const uint8_t next = (TTS_SETTINGS.getOutputMode() == TtsSettingsStore::OUTPUT_BLUETOOTH)
+                           ? TtsSettingsStore::OUTPUT_SPEAKER
+                           : TtsSettingsStore::OUTPUT_BLUETOOTH;
+  TTS_SETTINGS.setOutputMode(next);
+  TTS_SETTINGS.saveToFile();
+  TtsEngine::getInstance().ensureAudioRoute();
+  self->requestUpdate();
+}
+
+void FrontlightPanelActivity::onTtsVolumeEvent(const fui::ActionEvent& event, void* user) {
+  auto* self = static_cast<FrontlightPanelActivity*>(user);
+  if (event.dragPermille < 0) return;
+  self->ttsVolume_ = percentFromPermille(event.dragPermille);
+  self->ttsVolumeDirty_ = true;
+  TtsEngine::getInstance().setVolume(self->ttsVolume_);
+}
+
+void FrontlightPanelActivity::onTtsVolumeStepEvent(const fui::ActionEvent& event, void* user) {
+  auto* self = static_cast<FrontlightPanelActivity*>(user);
+  int next = static_cast<int>(self->ttsVolume_) + event.value * 10;
+  if (next < 0) next = 0;
+  if (next > 100) next = 100;
+  if (next == self->ttsVolume_) return;
+  self->ttsVolume_ = static_cast<uint8_t>(next);
+  self->ttsVolumeDirty_ = true;
+  TtsEngine::getInstance().setVolume(self->ttsVolume_);
+  self->requestUpdate();
+}
+
+void FrontlightPanelActivity::onTtsSpeedStepEvent(const fui::ActionEvent& event, void* user) {
+  auto* self = static_cast<FrontlightPanelActivity*>(user);
+  int next = static_cast<int>(self->ttsSpeedX100_) + event.value * 10;
+  if (next < 50) next = 50;
+  if (next > 200) next = 200;
+  if (next == self->ttsSpeedX100_) return;
+  self->ttsSpeedX100_ = static_cast<uint16_t>(next);
+  self->ttsSpeedDirty_ = true;
+  TtsEngine::getInstance().setSpeedX100(self->ttsSpeedX100_);
+  self->requestUpdate();
+}
+
+void FrontlightPanelActivity::onTtsJumpBackEvent(const fui::ActionEvent&, void* user) {
+  TtsEngine::getInstance().requestReaderAction(TtsEngine::ReaderAction::JumpToReadingPos);
+  static_cast<FrontlightPanelActivity*>(user)->close();
+}
+#endif
+
 void FrontlightPanelActivity::adjustBrightness(const int delta) {
   const uint8_t next = clampBrightness(static_cast<int>(brightness) + delta);
   if (next == brightness) return;
@@ -162,9 +253,17 @@ void FrontlightPanelActivity::toggleLight() {
   requestUpdate();
 }
 
-void FrontlightPanelActivity::close() { finish(); }
+void FrontlightPanelActivity::close() {
+  if (closing_) return;
+  closing_ = true;
+  mappedInput.suppressTouchContact();
+  mappedInput.flushTouchEvents();
+  finish();
+}
 
 void FrontlightPanelActivity::loop() {
+  if (closing_) return;
+
   // routeHeld so the capsules track a finger: without it a contact is routed on its press and
   // release edges only, and a slider jumps to where the finger landed and then to where it
   // lifted with nothing in between.
@@ -174,6 +273,7 @@ void FrontlightPanelActivity::loop() {
   // ends over the page cannot reach the sheet's dismiss zone.
   const auto touch = routeTouch(mappedInput, /*routeHeld=*/true);
   if (touch.routed) {
+    if (closing_) return;
 #if FREEINK_DEVICE_METALIO_EINK4_PLUS
     if (touch.snap.touchReleased) {
       saveLightSettings();
@@ -184,6 +284,10 @@ void FrontlightPanelActivity::loop() {
 #endif
     // A handled event may have been the dismiss, which has already called finish().
     if (touch) return;
+    // Touch ended inside the sheet without hitting a control: suppress so it never leaks.
+    if (touch.snap.touchReleased) {
+      mappedInput.suppressTouchContact();
+    }
   }
 
   // Upstream reaches this through an Activity::handleHomeGesture() override; this fork has no
@@ -191,6 +295,18 @@ void FrontlightPanelActivity::loop() {
   // swipe closes the drawer.
   if (mappedInput.wasHomeGesture()) {
     close();
+    return;
+  }
+
+  // Consume any swipe on the drawer so it never leaks to the reader underneath.
+  const auto swipe = mappedInput.wasSwipe();
+  if (swipe != MappedInputManager::SwipeDir::None) {
+    if (layoutMetrics.bottom && swipe == MappedInputManager::SwipeDir::Down) {
+      close();
+      return;
+    }
+    mappedInput.suppressTouchContact();
+    mappedInput.flushTouchEvents();
     return;
   }
 
@@ -221,6 +337,23 @@ LightDrawerLayout::Model FrontlightPanelActivity::layoutModel() const {
   model.warmthLabel = tr(STR_LIGHT_WARMTH);
 #if FREEINK_DEVICE_METALIO_EINK4_PLUS
   model.backLabel = tr(STR_BACK);
+#endif
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS && FREEINK_CAP_AUDIO
+  auto& tts = TtsEngine::getInstance();
+  model.hasTtsCard = true;
+  model.ttsActive = tts.isActive();
+  model.ttsPaused = tts.isPaused();
+  model.ttsBtOutput = (TTS_SETTINGS.getOutputMode() == TtsSettingsStore::OUTPUT_BLUETOOTH);
+  model.ttsVolume = ttsVolume_;
+  model.ttsSpeedX100 = ttsSpeedX100_;
+  model.ttsPlayLabel = model.ttsActive ? (model.ttsPaused ? tr(STR_TTS_PLAY) : tr(STR_TTS_PAUSE))
+                                       : tr(STR_TTS_READ_ALOUD);
+  model.ttsOutputLabel = model.ttsBtOutput ? tr(STR_TTS_BT_HEADPHONES) : tr(STR_TTS_SPEAKER);
+  model.ttsVolumeLabel = tr(STR_TTS_VOLUME_SHORT);
+  model.ttsSpeedLabel = tr(STR_TTS_SPEED);
+  if (model.ttsActive && !tts.isFollowingPage() && tts.isReaderInBook()) {
+    model.ttsJumpBackLabel = tr(STR_TTS_GO_TO_READING_POS);
+  }
 #endif
   return model;
 }
@@ -256,11 +389,11 @@ void FrontlightPanelActivity::render(RenderLock&&) {
 #if FREEINK_DEVICE_METALIO_EINK4_PLUS
   const auto& metrics = UITheme::getInstance().getMetrics();
   const auto tokens = uiThemeTokens(uiTarget);
-  constexpr int16_t kSheetHeaderH = 54;
+  constexpr int16_t kSheetHeaderH = 48;
   layoutMetrics = LightDrawerLayout::metricsFor(tokens, kSheetHeaderH, PanelMetrics::COMPACT);
   layoutMetrics.bottom = true;
   layoutMetrics.sideInset = 24;
-  layoutMetrics.controlHeight = 80;
+  layoutMetrics.controlHeight = 52;
 #else
   const auto& metrics = UITheme::getInstance().getMetrics();
   const auto tokens = uiThemeTokens(uiTarget);

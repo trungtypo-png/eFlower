@@ -46,6 +46,14 @@ class AudioManager {
   // Output volume, 0-100 (codec registers, or software gain on Metalio).
   void setVolume(uint8_t percent);
 
+  // Pitch-preserving playback speed (0.50f - 2.00f) via sonic on Metalio.
+  void setSpeed(float speed);
+  float getSpeed() const { return static_cast<float>(speedX100_.load()) / 100.0f; }
+
+  // Pause / resume active playback without losing position.
+  void setPaused(bool paused);
+  bool isPaused() const { return paused_.load(); }
+
   // Optional callback invoked when the current non-looping WAV reaches EOF
   // to chain the next WAV seamlessly without stopping I2S.
   using NextSourceCallback = std::function<bool(WavSource& nextSource)>;
@@ -99,6 +107,8 @@ class AudioManager {
   void setAmp(bool on);
 
   std::atomic<uint8_t> volume_{100};
+  std::atomic<uint16_t> speedX100_{100};
+  std::atomic<bool> paused_{false};
   bool begun_ = false;
   std::atomic<bool> playing_{false};
   std::atomic<bool> stopRequested_{false};

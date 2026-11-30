@@ -1,5 +1,6 @@
 #pragma once
 
+#include <BoardConfig.h>
 #include "TouchUi.h"
 
 #if CP_TOUCH_UI
@@ -77,6 +78,7 @@ class FrontlightPanelActivity final : public Activity, private UiAppHost {
   // The opening pass composites over a frame another activity drew; see render() for why that
   // one cannot be a FAST differential.
   bool firstRender = true;
+  bool closing_ = false;
 
   static void panelScreen(UiScreen& screen, void* user);
   static void onBrightnessEvent(const freeink::ui::ActionEvent& event, void* user);
@@ -86,6 +88,18 @@ class FrontlightPanelActivity final : public Activity, private UiAppHost {
   static void onWarmthStepEvent(const freeink::ui::ActionEvent& event, void* user);
   static void onDismissEvent(const freeink::ui::ActionEvent& event, void* user);
   static void onDarkModeEvent(const freeink::ui::ActionEvent& event, void* user);
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS && FREEINK_CAP_AUDIO
+  uint8_t ttsVolume_ = 70;
+  bool ttsVolumeDirty_ = false;
+  uint16_t ttsSpeedX100_ = 100;
+  bool ttsSpeedDirty_ = false;
+  static void onTtsPlayPauseEvent(const freeink::ui::ActionEvent& event, void* user);
+  static void onTtsOutputEvent(const freeink::ui::ActionEvent& event, void* user);
+  static void onTtsVolumeEvent(const freeink::ui::ActionEvent& event, void* user);
+  static void onTtsVolumeStepEvent(const freeink::ui::ActionEvent& event, void* user);
+  static void onTtsSpeedStepEvent(const freeink::ui::ActionEvent& event, void* user);
+  static void onTtsJumpBackEvent(const freeink::ui::ActionEvent& event, void* user);
+#endif
 
   void buildPanelScreen(UiScreen& screen);
   void saveLightSettings();

@@ -16,26 +16,22 @@
 
 namespace {
 
-struct ButtonRow {
-  StrId submenu;     // e.g. STR_BTN_BACK — identifies which logical button
-  StrId labelStrId;  // e.g. STR_BTN_BACK — display label for the row
-};
-
-// Order matches the on-screen rendering order — power → confirm.
-constexpr std::array<ButtonRow, 7> kButtonRows = {{
-    {StrId::STR_BTN_POWER, StrId::STR_BTN_POWER},
-    {StrId::STR_BTN_BACK, StrId::STR_BTN_BACK},
-    {StrId::STR_BTN_LEFT, StrId::STR_BTN_LEFT},
-    {StrId::STR_BTN_RIGHT, StrId::STR_BTN_RIGHT},
-#if FREEINK_DEVICE_METALIO_EINK4_PLUS
-    {StrId::STR_BTN_VOL_UP, StrId::STR_BTN_VOL_UP},
-    {StrId::STR_BTN_VOL_DOWN, StrId::STR_BTN_VOL_DOWN},
-#else
-    {StrId::STR_BTN_UP, StrId::STR_BTN_UP},
-    {StrId::STR_BTN_DOWN, StrId::STR_BTN_DOWN},
+constexpr std::array kButtonRows = {
+#if !FREEINK_DEVICE_METALIO_EINK4_PLUS
+    StrId::STR_BTN_POWER,
 #endif
-    {StrId::STR_BTN_CONFIRM, StrId::STR_BTN_CONFIRM},
-}};
+    SettingsListDetail::kBackButtonSubmenu,
+    StrId::STR_BTN_LEFT,
+    StrId::STR_BTN_RIGHT,
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+    StrId::STR_BTN_VOL_UP,
+    StrId::STR_BTN_VOL_DOWN,
+#else
+    StrId::STR_BTN_UP,
+    StrId::STR_BTN_DOWN,
+    StrId::STR_BTN_CONFIRM,
+#endif
+};
 
 // The table's columns, left to right.
 constexpr std::array<StrId, 3> kPressKinds = {StrId::STR_BTN_SHORT_PRESS, StrId::STR_BTN_DOUBLE_PRESS,
@@ -53,7 +49,7 @@ CellValues cellValues() {
   forEachSetting([&](const SettingInfo& s) {
     if (s.category != StrId::STR_CAT_CONTROLS) return;
     for (size_t r = 0; r < kButtonRows.size(); r++) {
-      if (kButtonRows[r].submenu != s.submenu) continue;
+      if (kButtonRows[r] != s.submenu) continue;
       for (size_t k = 0; k < kPressKinds.size(); k++) {
         if (s.nameId != kPressKinds[k] || found[r][k]) continue;
         values[r][k] = s.getDisplayValue();
@@ -155,8 +151,7 @@ void ButtonActionsOverviewActivity::render(RenderLock&&) {
 
   // Data rows
   for (size_t r = 0; r < kButtonRows.size(); r++) {
-    const ButtonRow& row = kButtonRows[r];
-    const std::string label = I18N.get(row.labelStrId);
+    const std::string label = I18N.get(kButtonRows[r]);
     const std::string clippedLabel = renderer.truncatedText(fontId, label.c_str(), colW[0], EpdFontFamily::BOLD);
     renderer.drawText(fontId, colX[0], y, clippedLabel.c_str(), true, EpdFontFamily::BOLD);
 

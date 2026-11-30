@@ -117,6 +117,9 @@ class ActivityManager {
   }
   // The count the last frame saw. Render task, and the loop task for a screen that paints itself.
   std::atomic<uint32_t> activityChangesRendered{0};
+  // Set on transitions into or out of a lightweight compositing overlay (suppressesBusyIndicator()),
+  // so armGhostClearingRefresh() keeps them on FAST_REFRESH instead of flashing HALF.
+  std::atomic<bool> skipNextTransitionHalf{false};
   // The last book's fonts open behind the UI faces while the current activity draws book text (syncUiBookFonts).
   void syncBookFonts();
   // Counts render passes as they start. A popup drawn in one pass (or between two) is gone once the
@@ -321,7 +324,7 @@ class ActivityManager {
   // Global rather than reader-only on purpose: reaching the light from the home screen in
   // the dark is most of what a quick route to it is for, and taps/long taps are reader-only
   // so a swipe is the only gesture that can serve both.
-  void dispatchLightPanelGesture();
+  bool dispatchLightPanelGesture();
   void openLightPanel();
 #if CP_TOUCH_UI && FREEINK_CAP_AUDIO
   void openVolumePanel();

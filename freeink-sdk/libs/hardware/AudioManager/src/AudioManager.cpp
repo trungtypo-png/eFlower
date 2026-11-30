@@ -14,6 +14,9 @@
 #if FREEINK_METALIO_AUDIO
 #include <MetalioAudio.h>
 #endif
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+#include <sonic.h>
+#endif
 
 namespace freeink {
 
@@ -349,14 +352,15 @@ bool AudioManager::startPlayback(const WavSource& source, const WavInfo& info, b
   wav_ = info;
   loop_ = loop;
   stopRequested_ = false;
+  paused_ = false;
   playing_ = true;
 
   // Same shape as the OEM "musicTask" (high priority, core 0 — the Arduino
-  // loop owns core 1). Metalio uses ~2 KB on-stack buffers, so 5120 is ample
+  // loop owns core 1). Metalio uses ~2.5 KB on-stack buffers, so 6144 is ample
   // while saving internal RAM; retry briefly so Core 0 IDLE can reap any
   // just-deleted audio_play stack.
 #if FREEINK_METALIO_AUDIO
-  constexpr uint32_t kAudioStackBytes = 5120;
+  constexpr uint32_t kAudioStackBytes = 6144;
 #else
   constexpr uint32_t kAudioStackBytes = 8192;
 #endif
@@ -470,6 +474,7 @@ void AudioManager::stop() {
   if (BoardConfig::ACTIVE.audio.output == BoardConfig::AudioOutput::MetalioModule) {
     if (!begun_) return;
     stopRequested_ = true;
+    paused_ = false;
     // Source callbacks must return promptly. Never release a channel while the
     // worker still uses it, even if a consumer callback is slow.
     while (playing_) vTaskDelay(pdMS_TO_TICKS(1));
@@ -537,9 +542,64 @@ void AudioManager::taskLoopMetalio() {
   if (ok && !stopRequested_ && metalio::currentBtMode() != metalio::BtMode::BtTxMode2) {
     ok = metalio::setAmplifier(true);
   }
+  sonicStream sonic = sonicCreateStream(static_cast<int>(metalio::AUDIO_RATE), 1);
+  bool sonicActive = false;
 #else
   if (ok && !stopRequested_) ok = metalio::setAmplifier(true);
 #endif
+  size_t slotFrames = 0;
+  auto flushSlots = [&]() {
+    if (ok && !stopRequested_ && slotFrames > 0) {
+      ok = writeAll(slots, slotFrames * 2 * sizeof(int32_t));
+    }
+    slotFrames = 0;
+  };
+  auto pushOutSample = [&](const int16_t s) {
+    const uint8_t volume = volume_.load();
+    const int32_t out = metalio::outputSample(s, volume);
+    slots[slotFrames * 2] = out;
+    slots[slotFrames * 2 + 1] = out;
+    ++slotFrames;
+    if (slotFrames == 128) {
+      ok = writeAll(slots, 128 * 2 * sizeof(int32_t));
+      slotFrames = 0;
+    }
+  };
+  auto waitIfPaused = [&]() {
+    if (!paused_.load() || stopRequested_) return;
+    flushSlots();
+    int32_t silence[64] = {};
+    while (ok && paused_.load() && !stopRequested_) {
+      ok = writeAll(silence, sizeof(silence));
+      vTaskDelay(pdMS_TO_TICKS(10));
+    }
+  };
+  auto emitMonoFrames = [&](const int16_t* mono, const size_t count) {
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+    const uint16_t sx100 = speedX100_.load();
+    if (sonic && sx100 != 100) {
+      sonicActive = true;
+      sonicSetSpeed(sonic, static_cast<float>(sx100) / 100.0f);
+      sonicWriteShortToStream(sonic, const_cast<short*>(mono), static_cast<int>(count));
+      int16_t outBuf[128];
+      int got = 0;
+      while (ok && !stopRequested_ && (got = sonicReadShortFromStream(sonic, outBuf, 128)) > 0) {
+        for (int i = 0; i < got && ok && !stopRequested_; ++i) pushOutSample(outBuf[i]);
+      }
+      return;
+    }
+    if (sonic && sonicActive) {
+      sonicFlushStream(sonic);
+      int16_t outBuf[128];
+      int got = 0;
+      while (ok && !stopRequested_ && (got = sonicReadShortFromStream(sonic, outBuf, 128)) > 0) {
+        for (int i = 0; i < got && ok && !stopRequested_; ++i) pushOutSample(outBuf[i]);
+      }
+      sonicActive = false;
+    }
+#endif
+    for (size_t i = 0; i < count && ok && !stopRequested_; ++i) pushOutSample(mono[i]);
+  };
   if (wav_.audioFormat == 17) {
     static constexpr int8_t kImaIndex[16] = {-1, -1, -1, -1, 2, 4, 6, 8, -1, -1, -1, -1, 2, 4, 6, 8};
     static constexpr int16_t kImaStep[89] = {
@@ -550,16 +610,13 @@ void AudioManager::taskLoopMetalio() {
         2272,  2499,  2749,  3024,  3327,  3660,  4026,  4428,  4871,  5358,  5894,  6484,  7132,  7845,  8630,
         9493,  10442, 11487, 12635, 13899, 15289, 16818, 18500, 20350, 22385, 24623, 27086, 29794, 32767};
     uint8_t block[512];
-    size_t slotFrames = 0;
-    auto pushSample = [&](const int16_t s) {
-      const uint8_t volume = volume_.load();
-      const int32_t out = metalio::outputSample(s, volume);
-      slots[slotFrames * 2] = out;
-      slots[slotFrames * 2 + 1] = out;
-      ++slotFrames;
-      if (slotFrames == 128) {
-        ok = writeAll(slots, 128 * 2 * sizeof(int32_t));
-        slotFrames = 0;
+    int16_t imaMono[128];
+    size_t imaCount = 0;
+    auto pushImaSample = [&](const int16_t s) {
+      imaMono[imaCount++] = s;
+      if (imaCount == 128) {
+        emitMonoFrames(imaMono, imaCount);
+        imaCount = 0;
       }
     };
     auto decodeNibble = [&](const uint8_t nibble, int32_t& predictor, int32_t& stepIdx) -> int16_t {
@@ -577,6 +634,8 @@ void AudioManager::taskLoopMetalio() {
       return static_cast<int16_t>(predictor);
     };
     while (ok && !stopRequested_) {
+      waitIfPaused();
+      if (!ok || stopRequested_) break;
       if (consumed >= wav_.dataLength) {
         if (loop_ && source_.seek(wav_.dataStart)) {
           consumed = 0;
@@ -606,26 +665,31 @@ void AudioManager::taskLoopMetalio() {
       int32_t predictor = static_cast<int16_t>(readLE16(block));
       int32_t stepIdx = block[2] <= 88 ? block[2] : 88;
       size_t emitted = 0;
-      pushSample(static_cast<int16_t>(predictor));
+      pushImaSample(static_cast<int16_t>(predictor));
       ++emitted;
       for (size_t i = 4; ok && !stopRequested_ && i < filled && emitted < wav_.samplesPerBlock; ++i) {
         const uint8_t byte = block[i];
-        pushSample(decodeNibble(byte & 0x0Fu, predictor, stepIdx));
+        pushImaSample(decodeNibble(byte & 0x0Fu, predictor, stepIdx));
         ++emitted;
         if (ok && !stopRequested_ && emitted < wav_.samplesPerBlock) {
-          pushSample(decodeNibble((byte >> 4) & 0x0Fu, predictor, stepIdx));
+          pushImaSample(decodeNibble((byte >> 4) & 0x0Fu, predictor, stepIdx));
           ++emitted;
         }
+      }
+      if (ok && !stopRequested_ && imaCount > 0) {
+        emitMonoFrames(imaMono, imaCount);
+        imaCount = 0;
       }
       consumed += filled;
       decodedSamples += emitted;
       playedMs_.store(initialPlayMs_ + static_cast<uint32_t>((decodedSamples * 1000ULL) / wav_.sampleRate));
     }
-    if (ok && !stopRequested_ && slotFrames > 0) {
-      ok = writeAll(slots, slotFrames * 2 * sizeof(int32_t));
-    }
+    flushSlots();
   } else {
+  int16_t monoIn[128];
   while (ok && !stopRequested_ && !eof) {
+    waitIfPaused();
+    if (!ok || stopRequested_) break;
     if (!streaming && consumed == wav_.dataLength) {
       if (loop_ && source_.seek(wav_.dataStart)) {
         consumed = 0;
@@ -661,22 +725,35 @@ void AudioManager::taskLoopMetalio() {
     if ((!ok && filled < frameBytes) || stopRequested_) break;
     const size_t frames = filled / frameBytes;
     if (frames > 0) {
-      const uint8_t volume = volume_.load();
       for (size_t i = 0; i < frames; ++i) {
         const auto* p = input + i * frameBytes;
         const int16_t left = static_cast<int16_t>(readLE16(p));
         const int16_t right = wav_.channels == 1 ? left : static_cast<int16_t>(readLE16(p + 2));
-        slots[i * 2] = metalio::outputSample(left, volume);
-        slots[i * 2 + 1] = metalio::outputSample(right, volume);
+        monoIn[i] = wav_.channels == 1 ? left : static_cast<int16_t>((static_cast<int32_t>(left) + right) / 2);
       }
-      ok = writeAll(slots, frames * 2 * sizeof(int32_t));
+      emitMonoFrames(monoIn, frames);
       consumed += frames * frameBytes;
       decodedSamples += frames;
       playedMs_.store(initialPlayMs_ + static_cast<uint32_t>((decodedSamples * 1000ULL) / wav_.sampleRate));
     }
     if (!ok) break;
   }
+  flushSlots();
   }
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  if (sonic) {
+    if (ok && !stopRequested_ && sonicActive) {
+      sonicFlushStream(sonic);
+      int16_t outBuf[128];
+      int got = 0;
+      while (ok && !stopRequested_ && (got = sonicReadShortFromStream(sonic, outBuf, 128)) > 0) {
+        for (int i = 0; i < got && ok && !stopRequested_; ++i) pushOutSample(outBuf[i]);
+      }
+      flushSlots();
+    }
+    sonicDestroyStream(sonic);
+  }
+#endif
   // Push enough silence to drain the default six DMA descriptors on normal
   // completion. A stop request skips draining for responsive cancellation.
   memset(slots, 0, sizeof(slots));
@@ -779,6 +856,14 @@ void AudioManager::taskLoop() {
 
 void AudioManager::setNextSourceCallback(NextSourceCallback cb) { nextSourceCb_ = std::move(cb); }
 
+void AudioManager::setSpeed(float speed) {
+  if (speed < 0.50f) speed = 0.50f;
+  if (speed > 2.00f) speed = 2.00f;
+  speedX100_.store(static_cast<uint16_t>(speed * 100.0f + 0.5f));
+}
+
+void AudioManager::setPaused(bool paused) { paused_.store(paused); }
+
 }  // namespace freeink
 
 #else  // !FREEINK_CAP_AUDIO — stubs so callers need no #ifdefs
@@ -787,6 +872,8 @@ namespace freeink {
 bool AudioManager::present() const { return false; }
 bool AudioManager::begin() { return false; }
 void AudioManager::setVolume(uint8_t) {}
+void AudioManager::setSpeed(float) {}
+void AudioManager::setPaused(bool) {}
 void AudioManager::setNextSourceCallback(NextSourceCallback) {}
 bool AudioManager::play(const WavSource&, bool) { return false; }
 bool AudioManager::playAtOffset(const WavSource&, size_t, uint32_t, bool) { return false; }

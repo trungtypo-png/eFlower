@@ -180,6 +180,12 @@ int sleepEqualizeBlend(const GfxRenderer& renderer) {
 // Once the secondary is released or lent there is no swap, and the plane would overwrite the very
 // frame they re-read, so the base has to finish before anything draws again.
 void shipSleepGrayBase(const GfxRenderer& renderer) {
+  // On single-push combined-base panels (e.g. EPDiy), stage the BW base without drawing so
+  // displayGrayBuffer() renders BW + LSB/MSB in one clean GC16 waveform instead of two passes.
+  if (renderer.supportsGrayFrame() && renderer.combinesGrayscaleBase() &&
+      renderer.beginCombinedGrayPass(HalDisplay::HALF_REFRESH)) {
+    return;
+  }
   if (renderer.hasSecondaryBuffer()) {
     renderer.triggerDisplayAsync(HalDisplay::HALF_REFRESH);
   } else {

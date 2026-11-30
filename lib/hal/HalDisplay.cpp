@@ -625,6 +625,20 @@ bool HalDisplay::beginAbsoluteGrayPass(const RefreshMode fallback, const bool tu
   return true;
 }
 
+bool HalDisplay::combinesGrayscaleBase() const { return einkDisplay.combinesGrayscaleBase(); }
+
+bool HalDisplay::beginCombinedGrayPass(const RefreshMode fallback, const bool turnOffScreen) {
+  HalSpiBus::Lock spiLock;
+  if (!einkDisplay.displayGrayscaleBase(freeink::GrayscaleMode::Overlay, convertRefreshMode(fallback),
+                                        turnOffScreen)) {
+    return false;
+  }
+  nextPanelSeq();
+  lastRefreshMode = fallback;
+  lastDisplayModeByte = refreshModeToByte(fallback);
+  return true;
+}
+
 void HalDisplay::triggerGrayscaleFrame(const RefreshMode refreshMode, const bool turnOffScreen) {
   HalSpiBus::Lock spiLock;
   lastRefreshMode = refreshMode;

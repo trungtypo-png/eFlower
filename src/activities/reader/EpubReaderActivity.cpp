@@ -693,6 +693,9 @@ void EpubReaderActivity::onEnter() {
   if (!epub) {
     return;
   }
+#if FREEINK_CAP_AUDIO
+  TtsEngine::getInstance().setReaderInBook(true);
+#endif
 
   // Configure screen orientation based on settings
   // NOTE: This affects layout math and must be applied before any render calls.
@@ -873,6 +876,7 @@ void EpubReaderActivity::onEnter() {
 void EpubReaderActivity::onExit() {
   Activity::onExit();
 #if FREEINK_CAP_AUDIO
+  TtsEngine::getInstance().setReaderInBook(false);
   stopTtsReading();
   if (volumeDirty_) {
     volumeDirty_ = false;
@@ -2974,6 +2978,10 @@ void EpubReaderActivity::stepCurrentSectionBuild() {
   } else if (builtPageOnScreen && keepBuildPageOnScreen()) {
     return;
   }
+  if (liveBarsOpen()) {
+    liveBarsPageOwed_ = true;
+    liveBarsRedrawWhenBuilt_ = true;
+  }
   requestUpdate();  // -> Normal pass renders the resolved page (with AA)
 }
 
@@ -3212,6 +3220,34 @@ void EpubReaderActivity::onReaderMenuConfirm(EpubReaderMenuActivity::MenuAction 
       requestUpdate();
       break;
 #endif
+    case EpubReaderMenuActivity::MenuAction::AUTO_PAGE_TURN: {
+      constexpr int kOff = 4;
+      constexpr int kMaxSeconds = 120;
+      const int currentSec = automaticPageTurnActive ? static_cast<int>(pageTurnDuration / 1000UL) : 0;
+      SliderPickerActivity::Config config{
+          .titleId = StrId::STR_AUTO_TURN_SECONDS,
+          .hintId = StrId::STR_SLIDER_STEP_HINT,
+          .minValue = kOff,
+          .maxValue = kMaxSeconds,
+          .initialValue = currentSec != 0 ? currentSec : static_cast<int>(SETTINGS.autoTurnSeconds),
+          .suffix = tr(STR_SECONDS_SUFFIX),
+          .zeroLabel = tr(STR_STATE_OFF)};
+      startActivityForResult(std::make_unique<SliderPickerActivity>(renderer, mappedInput, std::move(config)),
+                             [this](const ActivityResult& result) {
+                               if (!result.isCancelled) {
+                                 const int seconds = std::get<PercentResult>(result.data).percent;
+                                 const uint8_t chosen = seconds > kOff ? static_cast<uint8_t>(seconds) : 0;
+                                 if (chosen != 0 && chosen != SETTINGS.autoTurnSeconds) {
+                                   SETTINGS.autoTurnSeconds = chosen;
+                                   SETTINGS.saveToFile();
+                                 }
+                                 toggleAutoPageTurn(chosen);
+                               }
+                               ReaderUtils::enforceExitFullRefresh(renderer);
+                               requestUpdate();
+                             });
+      break;
+    }
     case EpubReaderMenuActivity::MenuAction::FOOTNOTES: {
       // Show each entry's note text when the book-level cache can supply it — see
       // footnotePreviewsForCurrentPage() for when opening the list may gather it.
@@ -3580,11 +3616,15 @@ void EpubReaderActivity::applyOrientation(const uint8_t orientation) {
 }
 
 void EpubReaderActivity::applyTextDarkness(const uint8_t textDarkness) {
-  if (SETTINGS.textDarkness == textDarkness) {
-    return;
+  if (bookTextDarknessOverride >= 0) {
+    if (static_cast<uint8_t>(bookTextDarknessOverride) == textDarkness) return;
+    bookTextDarknessOverride = static_cast<int8_t>(textDarkness);
+    if (epub) RECENT_BOOKS.setReaderOverrides(epub->getPath(), bookOverrides());
+  } else {
+    if (SETTINGS.textDarkness == textDarkness) return;
+    SETTINGS.textDarkness = textDarkness;
+    SETTINGS.saveToFile();
   }
-  SETTINGS.textDarkness = textDarkness;
-  SETTINGS.saveToFile();
   renderer.setTextDarkness(getEffectiveTextDarkness());
   // Force a re-render so the new darkness is visible immediately.
   requestUpdate();
@@ -3785,6 +3825,10 @@ bool EpubReaderActivity::relayoutWithChangedSettings() {
   // popup expects its caller to own.
   if (epub) ensureSdFontLoadedForPath(epub->getPath().c_str());
   resetSectionKeepingPosition();
+  if (liveBarsOpen()) {
+    liveBarsRedrawWhenBuilt_ = true;
+    liveBarsPageOwed_ = true;
+  }
   return false;
 }
 
@@ -4378,6 +4422,7 @@ void EpubReaderActivity::pageTurn(bool isForwardTurn) {
     sessionPagesAdvanced++;
     globalReadingSessionTracker().onPageTurn();
     lastPageTurnTime = millis();
+    updateTtsFollowAfterUserNav();
     requestUpdate();
     return;
   }
@@ -4405,6 +4450,7 @@ void EpubReaderActivity::pageTurn(bool isForwardTurn) {
   preRenderedPage.ready = false;
   preRenderedPlanesStaged_ = false;
   pendingPreRender = false;
+  updateTtsFollowAfterUserNav();
   requestUpdate();
 }
 
@@ -4430,6 +4476,7 @@ void EpubReaderActivity::jumpPages(const bool isForwardTurn, const int count) {
   preRenderedPage.ready = false;
   preRenderedPlanesStaged_ = false;
   pendingPreRender = false;
+  updateTtsFollowAfterUserNav();
   requestUpdate();
 }
 
@@ -5706,6 +5753,7 @@ bool EpubReaderActivity::buildSection(const RenderLayout& layout) {
           renderer.clearRefreshOverride();
           forceHalfRefreshAfterPopup_ = true;
         }
+        if (liveBarsOpen()) liveBarsRedrawWhenBuilt_ = true;
         requestUpdate();  // SectionBuilding pass + stepCurrentSectionBuild() take over
         return false;
       }
@@ -6001,7 +6049,8 @@ void EpubReaderActivity::renderSectionBuildingPass(RenderLock& lock, const Rende
   // pinged every slice.
   const int target = section->currentPage;
   const int built = static_cast<int>(section->activeBuildPageCount());
-  if (navTarget.kind == NavigationTarget::Kind::Page && target >= 0 && target < built) {
+  if (!(liveBarsOpen() && liveBarsKeepGray()) && navTarget.kind == NavigationTarget::Kind::Page && target >= 0 &&
+      target < built) {
     if (target == buildDisplayedPage_) {
       if (liveBarsOpen()) paintLiveBars(lock);  // a pass for the bars, or a page owed that the build has not redrawn
       return;  // already handled this target (drawn, or an image page we're waiting out)
@@ -6062,6 +6111,9 @@ void EpubReaderActivity::render(RenderLock&& lock) {
   if (!epub) {
     return;
   }
+#if FREEINK_CAP_AUDIO
+  TtsEngine::getInstance().setReaderInBook(true);
+#endif
 
   // Every render pass redraws the status bar, so a refresh held back for Background-B is paid by
   // this one (cleared before recoverSecondaryBufferIfNeeded, which may end B's borrow).
@@ -6407,9 +6459,12 @@ void EpubReaderActivity::renderContents(RenderLock& lock, std::unique_ptr<Page> 
   }
 
   // Not under the live bars or a search's strip: the page goes out in black and white with them in the same frame, and
-  // gets its gray once they close. The gray planes hold the page's text, under them too.
+  // gets its gray once they close. On single-push panels (supportsGrayFrame()), the live bars keep AA active so
+  // live darkness/font changes preview immediately while the bars are open.
+  const bool aaAllowedUnderUi =
+      !uiOverPage() || (liveBarsOpen() && !bookSearchShown() && renderer.supportsGrayFrame());
   const bool aaEnabledForThisRender =
-      getEffectiveTextAntiAliasing() && renderer.hasSecondaryBuffer() && !secondaryBufferDegraded_ && !uiOverPage();
+      getEffectiveTextAntiAliasing() && renderer.hasSecondaryBuffer() && !secondaryBufferDegraded_ && aaAllowedUnderUi;
   if (getEffectiveTextAntiAliasing() && !aaEnabledForThisRender && !uiOverPage()) {
     LOG_DBG("ERS", "AA skipped: secondary display buffer unavailable/degraded");
   }
@@ -6540,7 +6595,14 @@ void EpubReaderActivity::renderContents(RenderLock& lock, std::unique_ptr<Page> 
   // Nothing here is preemptible any more, and nothing needs to be: the planes
   // are a by-product of the page render rather than ~1 s of extra work, so
   // there is no pass for a page turn to abort.
-  const bool singlePushAaThisRender = aaEnabledForThisRender && renderer.supportsGrayFrame();
+  bool ttsHasHighlightThisPage = false;
+#if FREEINK_CAP_AUDIO
+  if (ttsActive_ && section) {
+    const auto hl = TtsEngine::getInstance().activeHighlight();
+    ttsHasHighlightThisPage = (hl.valid && hl.spine == currentSpineIndex && hl.page == section->currentPage);
+  }
+#endif
+  const bool singlePushAaThisRender = (aaEnabledForThisRender || ttsHasHighlightThisPage) && renderer.supportsGrayFrame();
 
   // The image-page half refresh is owed to the page AFTER an image page. A redraw of the image page
   // itself must leave it pending: consuming it here flashed a HALF on every clock minute while an
@@ -6590,22 +6652,15 @@ void EpubReaderActivity::renderContents(RenderLock& lock, std::unique_ptr<Page> 
     pageRefreshMode = HalDisplay::HALF_REFRESH;
     pagesUntilFullRefresh = SETTINGS.getRefreshFrequency();
   } else if (statusBarTick) {
-    // Same page as the one already on the panel, spine included: this render was a status-bar
-    // tick (clock minute or battery step), not a page turn.
-    //
-    // refreshFrequencyPages is a GHOSTING BUDGET DENOMINATED IN PAGES -- the
-    // setting, its label and the counter all say pages. Letting a tick spend
-    // from it drains the budget once a minute whether or not anyone is reading,
-    // so on an idle reader the ghost-clearing HALF fires on a schedule set by
-    // the clock rather than by page turns: ~2s of full-screen flash caused by a
-    // digit changing. Device-traced on an X4 2026-09-16, counter 10 -> 9 -> 8
-    // across three consecutive minutes with no page turns.
-    //
-    // The tick still costs a FAST refresh of the whole frame, which is not
-    // free -- a no-diff FAST accumulates speckle on X3 (see the
-    // lastStatusBar* field comment). What it must not do is bill that to the
-    // page budget.
+#if FREEINK_CAP_AUDIO
+    ttsHighlightOnlyRedraw_ = false;
+#endif
     pageRefreshMode = HalDisplay::FAST_REFRESH;
+#if FREEINK_CAP_AUDIO
+  } else if (ttsHighlightOnlyRedraw_) {
+    ttsHighlightOnlyRedraw_ = false;
+    pageRefreshMode = HalDisplay::FAST_REFRESH;
+#endif
   } else {
     pageRefreshMode = ReaderUtils::nextRefreshCycleMode(pagesUntilFullRefresh);
   }
@@ -6754,11 +6809,20 @@ void EpubReaderActivity::renderContents(RenderLock& lock, std::unique_ptr<Page> 
     renderer.drawText(UI_10_FONT_ID, hintX, hintY2, line2.c_str(), true);
   }
   drawBookSearchOverlay(*page, orientedMarginLeft, contentTop);
-  drawLiveBarsOverPage(/*redrawWhenBuilt=*/false);
-  // Everything the capture was meant to see is drawn. The status bar is inside
-  // the window on purpose and costs nothing: UI chrome is 1-bit, so it produces
-  // no anti-aliased pixels for the capture to record.
+#if FREEINK_CAP_AUDIO
+  drawTtsSentenceHighlight(*page, orientedMarginLeft, contentTop);
+#endif
+  // Clear gray capture under the live bars before ending capture, then draw the bars (1-bit UI).
+  if (liveBarsOpen() && capLsb) {
+    const auto top = liveBars_->topOverlayRect();
+    if (top.width > 0 && top.height > 0) renderer.clearGrayCaptureRect(top.x, top.y, top.width, top.height);
+    const auto bottom = liveBars_->bottomOverlayRect();
+    if (bottom.width > 0 && bottom.height > 0) {
+      renderer.clearGrayCaptureRect(bottom.x, bottom.y, bottom.width, bottom.height);
+    }
+  }
   renderer.endGrayCapture();
+  drawLiveBarsOverPage(/*redrawWhenBuilt=*/false);
   fcm->logStats("bw_render");
   const auto tBwRender = millis();
   // A page with pictures on a panel that keeps a deeper gray buffer of its own goes out there, now, its pictures in
@@ -7070,8 +7134,13 @@ void EpubReaderActivity::displayBuildPage(RenderLock& lock, const Page& page, co
     publishPageLinkTargets(page, layout.marginLeft, contentTop);
     renderStatusBar();
     drawBookSearchOverlay(page, layout.marginLeft, contentTop);
-    // A page with pictures is drawn again once the build is done, with them; a page of text would come out the same.
-    drawLiveBarsOverPage(/*redrawWhenBuilt=*/page.hasImages());
+#if FREEINK_CAP_AUDIO
+    drawTtsSentenceHighlight(page, layout.marginLeft, contentTop);
+#endif
+    // A page with pictures (or AA text on single-push panels) is drawn again once the build is done; a plain BW page
+    // would come out the same.
+    drawLiveBarsOverPage(/*redrawWhenBuilt=*/page.hasImages() ||
+                         (renderer.supportsGrayFrame() && getEffectiveTextAntiAliasing()));
     buildPageOnScreen_ = {currentSpineIndex, section->currentPage, page.hasImages(), layout.marginLeft, contentTop};
     if (forceHalfRefreshAfterPopup_) {
       // First real page after the indexing popup: establish a clean baseline (see
@@ -8350,6 +8419,9 @@ void EpubReaderActivity::openReaderMenu() {
   if (!epub) {
     return;
   }
+#if FREEINK_CAP_AUDIO
+  TtsEngine::getInstance().setReaderInBook(true);
+#endif
 
   int currentPage = 0;
   int totalPages = 0;
@@ -8384,12 +8456,13 @@ void EpubReaderActivity::openReaderMenu() {
       std::make_unique<EpubReaderMenuActivity>(
           renderer, mappedInput, epub->getTitle(), menuChapter, currentPage, totalPages, bookProgressPercent,
           SETTINGS.orientation, !currentPageFootnotes.empty(), bookEmbeddedStyleOverride, bookImageRenderingOverride,
-          bookFontFamilyOverride, bookSdFontFamilyOverride, bookFontSizeOverride, SETTINGS.textDarkness,
+          bookFontFamilyOverride, bookSdFontFamilyOverride, bookFontSizeOverride, getEffectiveTextDarkness(),
           bookBionicReadingOverride, bookGuideDotsOverride, bookParagraphAlignmentOverride,
           bookTextAntiAliasingOverride, bookHyphenationOverride, bookFontSizeNormalizationOverride,
           bookInlineFootnotePreviewsOverride, bookLineSpacingOverride, bookVerticalTextOverride,
           bookPublisherFontsOverride, bookVerticalAllowed_, !bookmarkStore.isEmpty(), isCurrentPageStarred,
-          hasPrintedPages),
+          hasPrintedPages,
+          automaticPageTurnActive ? static_cast<uint8_t>(pageTurnDuration / 1000UL) : uint8_t{0}),
       [this](const ActivityResult& result) {
         const auto& menu = std::get<MenuResult>(result.data);
         applyOrientation(menu.orientation);
@@ -8466,6 +8539,9 @@ void EpubReaderActivity::openReaderBars() {
   if (!epub) {
     return;
   }
+#if FREEINK_CAP_AUDIO
+  TtsEngine::getInstance().setReaderInBook(true);
+#endif
 
   ReaderBarsController::Info info;
   info.title = epub->getTitle();
@@ -8496,6 +8572,7 @@ void EpubReaderActivity::openReaderBars() {
 #if FREEINK_CAP_AUDIO
   info.ttsActive = ttsActive_;
 #endif
+  info.autoTurnSeconds = automaticPageTurnActive ? static_cast<uint8_t>(pageTurnDuration / 1000UL) : 0;
   // The time spent in the book: what the history holds, and the session under way, which lands there only when the
   // reader closes.
   {
@@ -8522,7 +8599,7 @@ void EpubReaderActivity::openReaderBars() {
     RenderLock lock(*this);
     prepareForOverlay("ReaderBars");
     liveBars_ = std::move(bars);
-    liveBarsPageOwed_ = false;
+    liveBarsPageOwed_ = liveBarsKeepGray();
     liveBarsRedrawWhenBuilt_ = section && section->hasActiveBuild();
     liveBarsStale_ = true;
     noteLiveLayoutBuilt();
@@ -8540,6 +8617,18 @@ void EpubReaderActivity::serviceLiveBars() {
   // that also drops the edges and touches the bars read.
   ButtonEventManager::ButtonEvent ev;
   while (buttonEvents.consumeEvent(ev)) {
+  }
+  if (liveBars_->takeAutoTurnChanged()) {
+    const uint8_t chosen = liveBars_->liveAutoTurnSeconds();
+    if (chosen != 0 && chosen != SETTINGS.autoTurnSeconds) {
+      SETTINGS.autoTurnSeconds = chosen;
+      SETTINGS.saveToFile();
+    }
+    toggleAutoPageTurn(chosen);
+    RenderLock lock(*this);
+    liveBarsPageOwed_ = true;
+    liveBarsStale_ = true;
+    if (!section) liveBarsRedrawWhenBuilt_ = true;
   }
   switch (event) {
     case ReaderBarsController::Event::None:
@@ -8570,15 +8659,24 @@ void EpubReaderActivity::serviceLiveBars() {
       return;
     case ReaderBarsController::Event::Redraw:
     case ReaderBarsController::Event::LayoutChanged: {
-      // A layout this chapter already has on the card goes in at once: its page loads in a moment and comes with the
-      // bars in one refresh. Painting the bars first held that page behind their own refresh, 0.3 s (X4 Pro).
-      if (event == ReaderBarsController::Event::LayoutChanged && liveLayoutChangeIsBuilt()) {
+      // A layout this chapter already has on the card — or a change that needs no relayout (e.g. Darkness, This book
+      // only) — goes in at once in one refresh instead of painting the bars first and the page second.
+      if (event == ReaderBarsController::Event::LayoutChanged &&
+          (liveLayoutChangeIsBuilt() ||
+           !ReaderLayout::laysOutDifferently(effectiveLayoutValues(), liveBars_->liveLayoutValues()))) {
+        {
+          RenderLock lock(*this);
+          liveBarsStale_ = true;
+        }
         liveLayoutOwed_ = false;
         applyLiveLayout();
         return;
       }
       RenderLock lock(*this);
       liveBarsStale_ = true;
+      if (liveBarsKeepGray() && section && !section->hasActiveBuild()) {
+        liveBarsPageOwed_ = true;
+      }
     }
       // A change is applied after the bars showing it are painted: the new value is on the panel at once, and the
       // rebuild follows. Presses in between go in as one change.
@@ -8620,6 +8718,7 @@ void EpubReaderActivity::closeLiveBars() {
   }
   // The key or the tap that closed them is not the page's.
   buttonEvents.drain();
+  if (automaticPageTurnActive) lastPageTurnTime = millis();
   onReaderBarsClosed(ActivityResult(result));
 }
 
@@ -8658,6 +8757,10 @@ bool EpubReaderActivity::liveLayoutChangeIsBuilt() {
 
 bool EpubReaderActivity::liveBarsOpen() const { return liveBars_ != nullptr; }
 
+bool EpubReaderActivity::liveBarsKeepGray() const {
+  return renderer.supportsGrayFrame() && getEffectiveTextAntiAliasing() && !bookSearchShown();
+}
+
 bool EpubReaderActivity::takesReaderControls() const { return !liveBarsOpen(); }
 
 bool EpubReaderActivity::liveBarsPageDue() const {
@@ -8666,6 +8769,7 @@ bool EpubReaderActivity::liveBarsPageDue() const {
     case RenderPass::BuildSection:
       return true;
     case RenderPass::SectionBuilding: {
+      if (liveBarsKeepGray()) return false;
       // The page the build's pass would draw (renderSectionBuildingPass): the reader's, written and not drawn yet.
       const int target = section->currentPage;
       return navTarget.kind == NavigationTarget::Kind::Page && target >= 0 &&
@@ -9154,7 +9258,14 @@ bool EpubReaderActivity::applyReaderLayout(const ReaderLayoutValues& values, con
   setBookOverrides(next);
   RECENT_BOOKS.setReaderOverrides(epub->getPath(), bookOverrides());
   const ReaderLayoutValues after = effectiveLayoutValues();
-  if (after.textDarkness != before.textDarkness) renderer.setTextDarkness(after.textDarkness);
+  if (after.textDarkness != before.textDarkness) {
+    renderer.setTextDarkness(after.textDarkness);
+    if (liveBarsOpen()) {
+      RenderLock lock(*this);
+      liveBarsPageOwed_ = true;
+      liveBarsStale_ = true;
+    }
+  }
   if (ReaderLayout::laysOutDifferently(before, after) && relayoutWithChangedSettings()) return true;
   requestUpdate();
   return false;
@@ -9419,7 +9530,15 @@ TtsEngine::ChapterInput collectChapterInput(Section& sec, const int spine, const
 
 void EpubReaderActivity::queueTtsToast(const std::string& msg, const unsigned long durationMs, const bool sticky,
                                        const bool waitNextFrame) {
-  if (msg.empty()) return;
+  if (msg.empty()) {
+    if (pendingTtsPopupSticky_) pendingTtsPopup_.clear();
+    if (ttsPopupSticky_) {
+      ttsPopupSticky_ = false;
+      const unsigned long now = millis();
+      volumePopupHideAtMs_ = now == 0 ? 1 : now;
+    }
+    return;
+  }
   pendingTtsPopup_ = msg;
   pendingTtsPopupDurationMs_ = durationMs;
   pendingTtsPopupSticky_ = sticky;
@@ -9447,6 +9566,9 @@ void EpubReaderActivity::syncTtsToastFromEngine(const bool waitNextFrame) {
         if (lastTtsPhase_ != phaseU8 || ttsPopupSticky_) {
           queueTtsToast(tts.statusText(), 1500UL, /*sticky=*/false, waitNextFrame);
         }
+        break;
+      case TtsEngine::Phase::Paused:
+        queueTtsToast(tr(STR_TTS_PAUSED), 1200UL, /*sticky=*/false, waitNextFrame);
         break;
       case TtsEngine::Phase::PrefetchDone:
         queueTtsToast(tts.statusText(), 1600UL, /*sticky=*/false, waitNextFrame);
@@ -9500,6 +9622,9 @@ void EpubReaderActivity::startTtsReading() {
   ttsPendingResume_ = false;
   ttsPageTurnPending_ = false;
   hasPendingTtsNav_ = false;
+  ttsFollowingPage_ = true;
+  lastTtsHighlightSeq_ = 0;
+  TtsEngine::getInstance().setFollowingPage(true);
   ttsActive_ = TtsEngine::getInstance().startChapterPlayback(bookHash, std::move(curChapter), std::move(upcoming));
 }
 
@@ -9566,7 +9691,8 @@ void EpubReaderActivity::serviceTts() {
       volumeDirty_ = false;
       TTS_SETTINGS.saveToFile();
     }
-    handleForcedRefresh(HalDisplay::FAST_REFRESH);
+    // The Metalio's differential waveform can leave the dark toast on the glass.
+    handleForcedRefresh(BoardConfig::isMetalioEInk4Plus() ? HalDisplay::HALF_REFRESH : HalDisplay::FAST_REFRESH);
   }
 
   syncTtsToastFromEngine(false);
@@ -9591,7 +9717,22 @@ void EpubReaderActivity::serviceTts() {
     }
   }
 
-  if (!ttsActive_) return;
+  if (!ttsActive_) {
+    const auto action = TtsEngine::getInstance().takeReaderAction();
+    if (action == TtsEngine::ReaderAction::StartOrToggle) startTtsReading();
+    return;
+  }
+  {
+    const auto action = TtsEngine::getInstance().takeReaderAction();
+    if (action == TtsEngine::ReaderAction::StartOrToggle) {
+      TtsEngine::getInstance().togglePause();
+    } else if (action == TtsEngine::ReaderAction::Stop) {
+      stopTtsReading();
+      return;
+    } else if (action == TtsEngine::ReaderAction::JumpToReadingPos) {
+      jumpToTtsReadingPosition();
+    }
+  }
   if (ttsPendingResume_) {
     if (section && !section->hasActiveBuild() && !RenderLock::peek()) {
       continueTtsOnCurrentPage();
@@ -9600,6 +9741,17 @@ void EpubReaderActivity::serviceTts() {
   }
   auto& tts = TtsEngine::getInstance();
   tts.tick();
+
+  {
+    const auto hl = tts.activeHighlight();
+    if (hl.valid && hl.seq != lastTtsHighlightSeq_) {
+      lastTtsHighlightSeq_ = hl.seq;
+      if (hl.spine == currentSpineIndex && section && hl.page == section->currentPage && !RenderLock::peek()) {
+        ttsHighlightOnlyRedraw_ = true;
+        requestUpdate();
+      }
+    }
+  }
 
   int navSpine = -1;
   int navPage = -1;
@@ -9614,7 +9766,7 @@ void EpubReaderActivity::serviceTts() {
   }
 
   if (hasPendingTtsNav_ && !RenderLock::peek() && section && !section->hasActiveBuild()) {
-    if (!TTS_SETTINGS.getAutoPageTurn()) {
+    if (!TTS_SETTINGS.getAutoPageTurn() || !ttsFollowingPage_) {
       hasPendingTtsNav_ = false;
     } else if (pendingTtsNavSpine_ == currentSpineIndex) {
       if (pendingTtsNavPage_ >= 0 && pendingTtsNavPage_ < section->pageCount &&
@@ -9625,7 +9777,9 @@ void EpubReaderActivity::serviceTts() {
       hasPendingTtsNav_ = false;
     } else if (pendingTtsNavSpine_ > currentSpineIndex) {
       section->currentPage = section->pageCount > 0 ? section->pageCount - 1 : 0;
+      inTtsAutoTurn_ = true;
       pageTurn(true);
+      inTtsAutoTurn_ = false;
       if (currentSpineIndex == pendingTtsNavSpine_ && section && !section->hasActiveBuild()) {
         if (pendingTtsNavPage_ >= 0 && pendingTtsNavPage_ < section->pageCount) {
           section->currentPage = pendingTtsNavPage_;
@@ -9709,10 +9863,16 @@ void EpubReaderActivity::serviceTts() {
       requestUpdate();
       return;
     }
+    if (!ttsFollowingPage_) {
+      ttsPageTurnPending_ = false;
+      return;
+    }
     if (!RenderLock::peek() && section) {
       ttsPageTurnPending_ = false;
       const int prevSpine = currentSpineIndex;
+      inTtsAutoTurn_ = true;
       pageTurn(true);
+      inTtsAutoTurn_ = false;
       if (currentSpineIndex != prevSpine && TTS_SETTINGS.getAnnounceChapterEnd()) {
         TtsEngine::getInstance().playChapterEndChime();
       }
@@ -9726,8 +9886,132 @@ void EpubReaderActivity::serviceTts() {
   }
   if (!tts.isActive()) {
     ttsActive_ = false;
+    ttsFollowingPage_ = true;
+    tts.setFollowingPage(true);
     syncTtsToastFromEngine(false);
     requestUpdate();
+  }
+}
+
+void EpubReaderActivity::updateTtsFollowAfterUserNav() {
+  if (!ttsActive_ || inTtsAutoTurn_) return;
+  int rs = -1;
+  int rp = -1;
+  if (TtsEngine::getInstance().readingPosition(rs, rp) && section) {
+    ttsFollowingPage_ = (rs == currentSpineIndex && rp == section->currentPage);
+  } else {
+    ttsFollowingPage_ = false;
+  }
+  TtsEngine::getInstance().setFollowingPage(ttsFollowingPage_);
+}
+
+void EpubReaderActivity::jumpToTtsReadingPosition() {
+  int targetSpine = -1;
+  int targetPage = -1;
+  if (!TtsEngine::getInstance().readingPosition(targetSpine, targetPage) || !epub) return;
+  if (targetSpine < 0 || targetSpine >= epub->getSpineItemsCount()) return;
+  RenderLock lock(*this);
+  pendingGrayscale_ = {};
+  preRenderedPage.ready = false;
+  preRenderedPlanesStaged_ = false;
+  pendingPreRender = false;
+  if (targetSpine == currentSpineIndex && section && !section->hasActiveBuild()) {
+    section->currentPage = std::clamp(targetPage, 0, std::max(0, section->pageCount - 1));
+  } else {
+    currentSpineIndex = targetSpine;
+    navTarget = NavigationTarget::makePage(std::max(0, targetPage));
+    section.reset();
+  }
+  ttsFollowingPage_ = true;
+  TtsEngine::getInstance().setFollowingPage(true);
+  requestUpdate();
+}
+
+void EpubReaderActivity::drawTtsSentenceHighlight(const Page& page, const int marginLeft, const int contentTop) const {
+  if (!ttsActive_ || !section) return;
+  const auto hl = TtsEngine::getInstance().activeHighlight();
+  if (!hl.valid || hl.spine != currentSpineIndex || hl.page != section->currentPage) return;
+  if (hl.localEnd <= hl.localStart) return;
+
+  const int fontId = getEffectiveReaderFontId();
+  const GfxRenderer::Orientation held = renderer.getHeldOrientation();
+  const int screenW = renderer.getScreenWidth(held);
+  const int screenH = renderer.getScreenHeight(held);
+  const bool vertical = page.isVertical();
+  const turnedframe::Offsets origin =
+      vertical ? turnedframe::contentOffsets(screenW, marginLeft, contentTop, page.verticalBlockExtent)
+               : turnedframe::Offsets{marginLeft, contentTop};
+
+  size_t byteCursor = 0;
+  bool prevSpace = true;
+  for (const auto& el : page.elements) {
+    if (!el || el->getTag() != TAG_PageLine) continue;
+    const auto* line = static_cast<const PageLine*>(el.get());
+    const TextBlock* block = line->getBlock();
+    if (!block || !block->valid()) continue;
+
+    const uint16_t wc = block->wordCount();
+    int runLeft = INT_MAX;
+    int runTop = INT_MAX;
+    int runRight = INT_MIN;
+    int runBottom = INT_MIN;
+    auto flushLineRun = [&]() {
+      if (runLeft < runRight && runTop < runBottom) {
+        const int x0 = std::max(0, runLeft - 2);
+        const int x1 = std::min(screenW, runRight + 2);
+        const int y0 = std::max(0, runTop - 2);
+        const int y1 = std::min(screenH, runBottom + 2);
+        if (x1 > x0 && y1 > y0) renderer.shadeHighlightRect(x0, y0, x1 - x0, y1 - y0);
+      }
+      runLeft = INT_MAX;
+      runTop = INT_MAX;
+      runRight = INT_MIN;
+      runBottom = INT_MIN;
+    };
+
+    for (uint16_t i = 0; i < wc; ++i) {
+      const char* w = block->wordText(i);
+      if (!w || !*w) continue;
+      size_t wLen = 0;
+      for (const char* p = w; *p; ++p) {
+        const bool sp = (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n');
+        if (sp) {
+          if (!prevSpace) {
+            ++wLen;
+            prevSpace = true;
+          }
+        } else {
+          ++wLen;
+          prevSpace = false;
+        }
+      }
+      const size_t wordStart = byteCursor;
+      const size_t wordEnd = byteCursor + wLen;
+      byteCursor = wordEnd;
+      if (i + 1 < wc && !block->wordContinues(i) && !prevSpace) {
+        ++byteCursor;
+        prevSpace = true;
+      }
+
+      if (wordEnd > hl.localStart && wordStart < hl.localEnd) {
+        const TextBlock::WordBox content = block->wordBox(renderer, i, fontId, line->xPos + origin.x, line->yPos + origin.y);
+        if (content.width > 0 && content.height > 0) {
+          turnedframe::Rect box{content.x, content.y, content.width, content.height};
+          if (vertical) box = turnedframe::toReader(screenW, box);
+          runLeft = std::min(runLeft, box.x);
+          runTop = std::min(runTop, box.y);
+          runRight = std::max(runRight, box.x + box.width);
+          runBottom = std::max(runBottom, box.y + box.height);
+        }
+      } else {
+        flushLineRun();
+      }
+    }
+    flushLineRun();
+    if (!prevSpace) {
+      ++byteCursor;
+      prevSpace = true;
+    }
   }
 }
 #endif

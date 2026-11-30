@@ -988,6 +988,24 @@ class CrossPointSettings {
   uint8_t btnLongPageForward = BTN_DEFAULT;
   uint8_t btnLongPower = BTN_DEFAULT;
 
+  enum COMBO_ACTION : uint8_t {
+    COMBO_NONE = 0,
+    COMBO_SCREENSHOT,
+    COMBO_LIGHT_TOGGLE,
+    COMBO_DARK_MODE_TOGGLE,
+    COMBO_FORCE_REFRESH,
+    COMBO_GO_HOME,
+    COMBO_SLEEP,
+    COMBO_TOGGLE_TOUCH_UI,
+    COMBO_OPEN_CONTROL_PANEL,
+    COMBO_ACTION_COUNT
+  };
+
+  // Simultaneous two-button combos (persisted in settings.json via SettingsList.h)
+  uint8_t comboVolUpDown = COMBO_SCREENSHOT;
+  uint8_t comboPowerVolDown = COMBO_SCREENSHOT;
+  uint8_t comboPowerVolUp = COMBO_NONE;
+
   ~CrossPointSettings() = default;
 
   // Get singleton instance

@@ -2180,6 +2180,118 @@ void GfxRenderer::fillRect(const int x, const int y, const int width, const int 
   }
 }
 
+namespace {
+void clearPlaneHSpan(uint8_t* plane, const int displayWidth, const int displayHeight, const int widthBytes,
+                     const int phyY, const int phyX_start, const int phyX_end) {
+  const int cX0 = std::max(phyX_start, 0);
+  const int cX1 = std::min(phyX_end, displayWidth - 1);
+  if (cX0 > cX1 || phyY < 0 || phyY >= displayHeight) return;
+
+  uint8_t* const row = plane + phyY * widthBytes;
+  const int startByte = cX0 >> 3;
+  const int endByte = cX1 >> 3;
+  const int leftBits = cX0 & 7;
+  const int rightBits = cX1 & 7;
+
+  if (startByte == endByte) {
+    const uint8_t mask = static_cast<uint8_t>((0xFF >> leftBits) & ~(0xFF >> (rightBits + 1)));
+    row[startByte] &= static_cast<uint8_t>(~mask);
+    return;
+  }
+  if (leftBits != 0) row[startByte] &= static_cast<uint8_t>(~(0xFF >> leftBits));
+  const int fullStart = (leftBits == 0) ? startByte : startByte + 1;
+  const int fullEnd = (rightBits == 7) ? endByte : endByte - 1;
+  if (fullStart <= fullEnd) memset(row + fullStart, 0, fullEnd - fullStart + 1);
+  if (rightBits != 7) row[endByte] &= static_cast<uint8_t>(0xFF >> (rightBits + 1));
+}
+}  // namespace
+
+void GfxRenderer::clearGrayCaptureRect(const int x, const int y, const int width, const int height) const {
+  if (!grayCaptureActive() || width <= 0 || height <= 0) return;
+
+  const int displayWidth = getDisplayWidth();
+  const int displayHeight = getDisplayHeight();
+  const int widthBytes = getDisplayWidthBytes();
+  const auto clearBoth = [&](const int phyY, const int x0, const int x1) {
+    clearPlaneHSpan(grayCapLsb_, displayWidth, displayHeight, widthBytes, phyY, x0, x1);
+    clearPlaneHSpan(grayCapMsb_, displayWidth, displayHeight, widthBytes, phyY, x0, x1);
+  };
+
+  switch (getOrientation()) {
+    case Portrait:
+      for (int lx = x; lx < x + width; lx++) {
+        clearBoth(displayHeight - 1 - lx, y, y + height - 1);
+      }
+      return;
+    case PortraitInverted:
+      for (int lx = x; lx < x + width; lx++) {
+        clearBoth(lx, displayWidth - 1 - (y + height - 1), displayWidth - 1 - y);
+      }
+      return;
+    case LandscapeCounterClockwise:
+      for (int ly = y; ly < y + height; ly++) {
+        clearBoth(ly, x, x + width - 1);
+      }
+      return;
+    case LandscapeClockwise:
+      for (int ly = y; ly < y + height; ly++) {
+        clearBoth(displayHeight - 1 - ly, displayWidth - 1 - (x + width - 1), displayWidth - 1 - x);
+      }
+      return;
+  }
+}
+
+void GfxRenderer::shadeHighlightRect(const int x, const int y, const int width, const int height) const {
+  if (!frameBuffer || width <= 0 || height <= 0) return;
+
+  const int displayWidth = getDisplayWidth();
+  const int displayHeight = getDisplayHeight();
+  const int widthBytes = getDisplayWidthBytes();
+  const bool useGray = grayCaptureActive();
+
+  const auto shadeSpan = [&](const int phyY, const int x0, const int x1) {
+    if (phyY < 0 || phyY >= displayHeight) return;
+    const int cX0 = std::max(x0, 0);
+    const int cX1 = std::min(x1, displayWidth - 1);
+    const size_t rowBase = static_cast<size_t>(phyY) * static_cast<size_t>(widthBytes);
+    for (int px = cX0; px <= cX1; ++px) {
+      const size_t byteIdx = rowBase + static_cast<size_t>(px >> 3);
+      const uint8_t mask = static_cast<uint8_t>(0x80 >> (px & 7));
+      if ((frameBuffer[byteIdx] & mask) == 0) continue;  // Keep black text ink intact
+      if (useGray) {
+        if (((grayCapLsb_[byteIdx] | grayCapMsb_[byteIdx]) & mask) == 0) {
+          grayCapMsb_[byteIdx] |= mask;  // (MSB=1, LSB=0) -> kGrayLight highlighter tint
+        }
+      } else if (((px & 1) == 0) && ((phyY & 1) == 0)) {
+        frameBuffer[byteIdx] &= static_cast<uint8_t>(~mask);
+      }
+    }
+  };
+
+  switch (getOrientation()) {
+    case Portrait:
+      for (int lx = x; lx < x + width; ++lx) {
+        shadeSpan(displayHeight - 1 - lx, y, y + height - 1);
+      }
+      return;
+    case PortraitInverted:
+      for (int lx = x; lx < x + width; ++lx) {
+        shadeSpan(lx, displayWidth - 1 - (y + height - 1), displayWidth - 1 - y);
+      }
+      return;
+    case LandscapeCounterClockwise:
+      for (int ly = y; ly < y + height; ++ly) {
+        shadeSpan(ly, x, x + width - 1);
+      }
+      return;
+    case LandscapeClockwise:
+      for (int ly = y; ly < y + height; ++ly) {
+        shadeSpan(displayHeight - 1 - ly, displayWidth - 1 - (x + width - 1), displayWidth - 1 - x);
+      }
+      return;
+  }
+}
+
 // NOTE: Those are in critical path, and need to be templated to avoid runtime checks for every pixel.
 // Any branching must be done outside the loops to avoid performance degradation.
 template <>
@@ -3758,6 +3870,13 @@ bool GfxRenderer::beginAbsoluteGrayPass(const HalDisplay::RefreshMode fallback) 
   // mode and applies it wherever it takes a B/W base push.
   const HalDisplay::RefreshMode effective = consumeRefreshOverride(fallback);
   return display.beginAbsoluteGrayPass(effective, fadingFix);
+}
+
+bool GfxRenderer::combinesGrayscaleBase() const { return display.combinesGrayscaleBase(); }
+
+bool GfxRenderer::beginCombinedGrayPass(const HalDisplay::RefreshMode fallback) const {
+  const HalDisplay::RefreshMode effective = consumeRefreshOverride(fallback);
+  return display.beginCombinedGrayPass(effective, fadingFix);
 }
 
 uint8_t GfxRenderer::getGrayLevels() const { return display.getGrayLevels(); }

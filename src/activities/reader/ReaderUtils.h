@@ -187,13 +187,22 @@ inline TouchPageTurn detectTouchPageTurn(const GfxRenderer& renderer, const Mapp
 
   const bool swipeOnly = SETTINGS.touchReaderControls == CrossPointSettings::TOUCH_READER_SWIPE;
   if (swipeOnly || BoardConfig::isMetalioEInk4Plus()) {
-    // Horizontal swipes turn pages; taps stay free for the centred reader-menu
-    // zone. A slow swipe never becomes a long-press chapter skip.
+    // A slow swipe never becomes a long-press chapter skip.
     const auto dir = input.wasSwipe();
     if (dir == MappedInputManager::SwipeDir::Left || dir == MappedInputManager::SwipeDir::Right) {
       const TapZones::Turn turn = TapZones::turnForSwipe(dir == MappedInputManager::SwipeDir::Left, rightToLeft);
       result.prev = turn == TapZones::Turn::Back;
       result.next = turn == TapZones::Turn::Forward;
+      return result;
+    }
+    // The menu, light drawer and custom edge gestures consume their swipes first.
+    if (BoardConfig::isMetalioEInk4Plus() &&
+        (dir == MappedInputManager::SwipeDir::Up || dir == MappedInputManager::SwipeDir::Down)) {
+      if (input.wasLightPanelGesture() || input.wasMenuGesture()) {
+        return result;
+      }
+      result.prev = dir == MappedInputManager::SwipeDir::Down;
+      result.next = dir == MappedInputManager::SwipeDir::Up;
       return result;
     }
     if (swipeOnly) return result;

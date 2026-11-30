@@ -1258,6 +1258,7 @@ class EpubReaderActivity final : public Activity {
   bool liveLayoutChangeIsBuilt();
   // The live bars are open. False at compile time where they never open (the C3s), so their code drops out there.
   bool liveBarsOpen() const;
+  bool liveBarsKeepGray() const;
   // One loop() pass with the live bars open: their input, then what it asked for.
   void serviceLiveBars();
   // The Layout tab's values applied as they changed, the page owed, and the bars told what the book is read with now.
@@ -1516,5 +1517,12 @@ class EpubReaderActivity final : public Activity {
   void stopTtsReading();
   void prefetchTtsChapter();
   void serviceTts();
+  void jumpToTtsReadingPosition();
+  void updateTtsFollowAfterUserNav();
+  void drawTtsSentenceHighlight(const Page& page, int marginLeft, int contentTop) const;
+  bool ttsFollowingPage_ = true;
+  bool inTtsAutoTurn_ = false;
+  uint32_t lastTtsHighlightSeq_ = 0;
+  bool ttsHighlightOnlyRedraw_ = false;
 #endif
 };

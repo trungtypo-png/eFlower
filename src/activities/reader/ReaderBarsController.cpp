@@ -52,6 +52,8 @@ void ReaderBarsController::begin(const bool touch, const bool fontWaits) {
   fontWaits_ = fontWaits;
   starred = info.starred;
   autoRotate = info.autoRotate;
+  autoTurnSeconds_ = info.autoTurnSeconds;
+  autoTurnChanged_ = false;
   formatAutoRotateLabel();
   thisBookOnly = info.thisBookOnly;
   layout = thisBookOnly ? info.bookValues : info.globalValues;
@@ -196,7 +198,10 @@ void ReaderBarsController::fillList(ReaderBarsLayout::Model& model, const Panel 
     case Panel::Tools:
       add(StrId::STR_DICTIONARY, Button::Dictionary);
       add(StrId::STR_FOOTNOTES, Button::Footnotes);
-      add(StrId::STR_AUTO_TURN_SECONDS, Button::AutoTurn);
+      autoTurnValue_ = autoTurnSeconds_ == 0
+                           ? std::string(tr(STR_STATE_OFF))
+                           : (std::to_string(autoTurnSeconds_) + tr(STR_SECONDS_SUFFIX));
+      add(StrId::STR_AUTO_TURN_SECONDS, Button::AutoTurnUp, autoTurnValue_.c_str(), Button::AutoTurnDown);
       add(StrId::STR_BOOK_INFO, Button::Info);
       add(StrId::STR_READING_STATS_FOR_THIS_BOOK, Button::ReadingStats);
       add(StrId::STR_MORE, Button::More);
@@ -476,6 +481,32 @@ void ReaderBarsController::pressControl(const Control control, const int delta) 
   layoutChanged_ = true;
 }
 
+void ReaderBarsController::stepAutoTurn(const int delta) {
+  static constexpr uint8_t kSteps[] = {0, 5, 10, 15, 20, 30, 45, 60, 90, 120};
+  uint8_t next = autoTurnSeconds_;
+  if (delta > 0) {
+    next = kSteps[sizeof(kSteps) - 1];
+    for (const uint8_t s : kSteps) {
+      if (s > autoTurnSeconds_) {
+        next = s;
+        break;
+      }
+    }
+  } else if (delta < 0) {
+    next = 0;
+    for (const uint8_t s : kSteps) {
+      if (s < autoTurnSeconds_) next = s;
+    }
+  }
+  if (next == autoTurnSeconds_) return;
+  {
+    RenderLock lock;
+    autoTurnSeconds_ = next;
+  }
+  autoTurnChanged_ = true;
+  redraw_ = true;
+}
+
 // Off: the book follows the global settings, which the sheet shows from then on and changes for every book. On: the
 // values on show become the book's own.
 void ReaderBarsController::flipThisBookOnly() {
@@ -542,6 +573,12 @@ void ReaderBarsController::pressButton(const Button button) {
       return;
     case Button::AutoTurn:
       close(ReaderBarsResult::Action::AutoTurn);
+      return;
+    case Button::AutoTurnDown:
+      stepAutoTurn(-1);
+      return;
+    case Button::AutoTurnUp:
+      stepAutoTurn(1);
       return;
     case Button::ReadingStats:
       close(ReaderBarsResult::Action::ReadingStats);

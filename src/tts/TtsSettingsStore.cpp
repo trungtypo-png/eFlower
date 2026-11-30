@@ -7,6 +7,12 @@
 #include <algorithm>
 #include <cstdio>
 
+namespace {
+constexpr char kQReaderUrl[] = "https://trungtypo.com/blog/eflower-metalio-4-plus/qreadertts";
+}  // namespace
+
+TtsSettingsStore::TtsSettingsStore() : serverUrl(kQReaderUrl) {}
+
 TtsSettingsStore& TtsSettingsStore::getInstance() {
   static TtsSettingsStore instance;
   return instance;
@@ -17,6 +23,7 @@ void TtsSettingsStore::setServerUrl(const std::string& url) {
   while (!serverUrl.empty() && serverUrl.back() == '/') {
     serverUrl.pop_back();
   }
+  if (serverUrl.empty() || serverUrl == "http://161.118.212.31:8765") serverUrl = kQReaderUrl;
 }
 
 void TtsSettingsStore::setRatePercent(const int8_t pct) {

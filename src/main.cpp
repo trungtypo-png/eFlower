@@ -2066,19 +2066,67 @@ void loop() {
   // after the screenshot completes.
   static unsigned long powerHoldStart = 0;
 
-  static bool screenshotButtonsReleased = true;
-  if (gpio.isPressed(HalGPIO::BTN_POWER) && gpio.isPressed(HalGPIO::BTN_DOWN)) {
-    if (screenshotButtonsReleased) {
-      screenshotButtonsReleased = false;
-      ScreenshotUtil::request(ScreenshotUtil::Target::Card);
-      // Discard the POWER+DOWN presses so they don't fire Short/Long events
-      // (e.g. page turn, sleep) once the user releases the combo.
+  static bool comboButtonsReleased = true;
+  uint8_t activeComboAction = CrossPointSettings::COMBO_NONE;
+  if (gpio.isPressed(HalGPIO::BTN_UP) && gpio.isPressed(HalGPIO::BTN_DOWN) &&
+      SETTINGS.comboVolUpDown != CrossPointSettings::COMBO_NONE) {
+    activeComboAction = SETTINGS.comboVolUpDown;
+  } else if (gpio.isPressed(HalGPIO::BTN_POWER) && gpio.isPressed(HalGPIO::BTN_DOWN) &&
+             SETTINGS.comboPowerVolDown != CrossPointSettings::COMBO_NONE) {
+    activeComboAction = SETTINGS.comboPowerVolDown;
+  } else if (gpio.isPressed(HalGPIO::BTN_POWER) && gpio.isPressed(HalGPIO::BTN_UP) &&
+             SETTINGS.comboPowerVolUp != CrossPointSettings::COMBO_NONE) {
+    activeComboAction = SETTINGS.comboPowerVolUp;
+  }
+  if (activeComboAction != CrossPointSettings::COMBO_NONE) {
+    if (comboButtonsReleased) {
+      comboButtonsReleased = false;
       buttonEventManager.drain();
       powerHoldStart = 0;
+      switch (static_cast<CrossPointSettings::COMBO_ACTION>(activeComboAction)) {
+        case CrossPointSettings::COMBO_SCREENSHOT:
+          ScreenshotUtil::request(ScreenshotUtil::Target::Card);
+          break;
+        case CrossPointSettings::COMBO_LIGHT_TOGGLE:
+          Frontlight.setOn(!Frontlight.isOn());
+          SETTINGS.frontlightOn = Frontlight.isOn() ? 1 : 0;
+          SETTINGS.saveToFile();
+          break;
+        case CrossPointSettings::COMBO_DARK_MODE_TOGGLE:
+          DarkModeNow::flip();
+          activityManager.requestUpdate();
+          break;
+        case CrossPointSettings::COMBO_FORCE_REFRESH:
+          if (!activityManager.handleForcedRefresh(HalDisplay::HALF_REFRESH)) {
+            RenderLock lock;
+            renderer.syncWriteBufferFromDisplayed();
+            renderer.displayBuffer(HalDisplay::HALF_REFRESH);
+          }
+          break;
+        case CrossPointSettings::COMBO_GO_HOME:
+          activityManager.goHome();
+          break;
+        case CrossPointSettings::COMBO_SLEEP:
+          enterDeepSleep(/*fromTimeout=*/false, BootDiag::SleepTrigger::ButtonAction);
+          return;
+        case CrossPointSettings::COMBO_TOGGLE_TOUCH_UI: {
+          const bool enabled = SETTINGS.touchUiControls == CrossPointSettings::TOUCH_UI_OFF;
+          SETTINGS.touchUiControls = enabled ? CrossPointSettings::TOUCH_UI_ON : CrossPointSettings::TOUCH_UI_OFF;
+          SETTINGS.saveToFile();
+          break;
+        }
+        case CrossPointSettings::COMBO_OPEN_CONTROL_PANEL:
+#if CP_TOUCH_UI
+          activityManager.openLightPanel();
+#endif
+          break;
+        default:
+          break;
+      }
     }
     return;
   } else {
-    screenshotButtonsReleased = true;
+    comboButtonsReleased = true;
   }
 
   const unsigned long sleepTimeoutMs = SETTINGS.getSleepTimeoutMs();
@@ -2101,8 +2149,9 @@ void loop() {
   if (millis() >= allowSleepAt && gpio.isPressed(HalGPIO::BTN_POWER) && powerHoldStart > 0) {
     const unsigned long heldTime = millis() - powerHoldStart;
     if (heldTime > SETTINGS.getPowerButtonDuration()) {
-      // If the screenshot combination is potentially being pressed, don't sleep
-      if (gpio.isPressed(HalGPIO::BTN_DOWN)) {
+      // If a Power button combo is potentially being pressed, don't sleep
+      if ((gpio.isPressed(HalGPIO::BTN_DOWN) && SETTINGS.comboPowerVolDown != CrossPointSettings::COMBO_NONE) ||
+          (gpio.isPressed(HalGPIO::BTN_UP) && SETTINGS.comboPowerVolUp != CrossPointSettings::COMBO_NONE)) {
         return;
       }
       LOG_DBG("MAIN", "loop: power button held for %lu ms (> %u ms), entering deep sleep", heldTime,
@@ -2397,17 +2446,6 @@ void loop() {
         }
         case BA::BTN_LIGHT_WARMER:
         case BA::BTN_LIGHT_COOLER: {
-#if FREEINK_DEVICE_METALIO_EINK4_PLUS && FREEINK_CAP_AUDIO
-          if (activityManager.currentIsReaderActivity()) {
-            const int delta = (static_cast<BA>(action) == BA::BTN_LIGHT_WARMER) ? 10 : -10;
-            TTS_SETTINGS.ensureLoaded();
-            const int next = std::clamp<int>(static_cast<int>(TTS_SETTINGS.getVolume()) + delta, 0, 100);
-            TtsEngine::getInstance().setVolume(static_cast<uint8_t>(next));
-            TTS_SETTINGS.saveToFile();
-            activityManager.openVolumePanel();
-            return true;
-          }
-#endif
           const int delta =
               (static_cast<BA>(action) == BA::BTN_LIGHT_WARMER) ? LIGHT_STEP_PERCENT : -LIGHT_STEP_PERCENT;
           SETTINGS.frontlightWarmth = Frontlight.setWarmthDelta(delta);

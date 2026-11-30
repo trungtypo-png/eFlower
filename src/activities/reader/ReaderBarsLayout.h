@@ -80,6 +80,8 @@ enum class Button : uint8_t {
   Footnotes,
   Dictionary,
   AutoTurn,
+  AutoTurnDown,
+  AutoTurnUp,
   ReadingStats,
   StepDown,
   StepUp = StepDown + 4,

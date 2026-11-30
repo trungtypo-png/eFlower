@@ -59,6 +59,7 @@ class ReaderBarsController final : private UiAppHost {
     bool hasAutoRotate = false;
     bool autoRotate = false;
     bool ttsActive = false;
+    uint8_t autoTurnSeconds = 0;
   };
 
   // What one input pass asks of the host: nothing, a redraw, a redraw with the page underneath restored,
@@ -84,6 +85,14 @@ class ReaderBarsController final : private UiAppHost {
   void resync(const ReaderLayoutValues& book, const ReaderLayoutValues& global, const ReaderSizeList& sizes);
   // For the serial CMD:STATE: where the keys' cursor is, the open panel, the page's star, the Layout tab's values.
   void appendDebugState(std::string& out) const;
+  freeink::ui::Rect topOverlayRect() const { return ReaderBarsLayout::topRect(area, model(), metrics); }
+  freeink::ui::Rect bottomOverlayRect() const { return ReaderBarsLayout::bottomRect(area, model(), metrics); }
+  uint8_t liveAutoTurnSeconds() const { return autoTurnSeconds_; }
+  bool takeAutoTurnChanged() {
+    const bool changed = autoTurnChanged_;
+    autoTurnChanged_ = false;
+    return changed;
+  }
 
  private:
   using Tab = ReaderBarsLayout::Tab;
@@ -145,6 +154,11 @@ class ReaderBarsController final : private UiAppHost {
   bool layoutChanged_ = false;
   bool closed_ = false;
   ReaderBarsResult result_{};
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  mutable std::string autoTurnValue_;
+#endif
+  uint8_t autoTurnSeconds_ = 0;
+  bool autoTurnChanged_ = false;
 #if FREEINK_CAP_AUDIO
 #if FREEINK_DEVICE_METALIO_EINK4_PLUS
   mutable std::string ttsSpeedValue_;
@@ -163,6 +177,7 @@ class ReaderBarsController final : private UiAppHost {
   void formatAutoRotateLabel();
   void openTab(Tab tab);
   void pressControl(ReaderLayout::Control control, int delta);
+  void stepAutoTurn(int delta);
   void flipThisBookOnly();
   void activateFocus();
   void moveAlongRow(int step);

@@ -371,7 +371,7 @@ void HalPowerManager::rejectNonPowerMetalioWake() const {
   if (esp_reset_reason() != ESP_RST_DEEPSLEEP) return;
   // GPIO2 only identifies the expander. Read the actual key before drawing the
   // boot screen, otherwise Volume or another input clears the sleep wallpaper.
-  if (freeink::metalioplus::powerKeyHeld()) return;
+  if (freeink::metalioplus::probePowerKeyHeldEarly()) return;
   ++metalioRejectedWakes;
   sleepOnExpanderKey();
 }

@@ -1,6 +1,7 @@
 #include "EpdiyDriver.h"
 
 #include <BoardConfig.h>
+#include <FreeInkDisplay.h>
 
 #if FREEINK_DRIVER_EPDIY
 #include <MetalioPlusEpdBoard.h>
@@ -22,6 +23,7 @@ extern "C" {
 #include <epd_display.h>
 #include <epd_highlevel.h>
 #include <epdiy.h>
+#include <output_lcd/lcd_driver.h>
 #include <waveforms/my_waveform.h>
 }
 #endif
@@ -87,8 +89,9 @@ uint32_t expandFrame(const uint8_t* fb) {
 // 86%. With 0x5/0xA the light grey nearly matched the paper and text looked
 // aliased. 3 and 5 are slightly bold; 4 and 7 would split the range evenly, but
 // the difference needs a magnifier.
-constexpr uint8_t kGrayDark = 0x3;
-constexpr uint8_t kGrayLight = 0x5;
+constexpr uint8_t kGrayDark = 0x2;   // (MSB=1, LSB=1) ~15% from black (Dark/ExtraDark fringe, image dark gray)
+constexpr uint8_t kGrayMid = 0x5;    // (MSB=0, LSB=1) ~40% from black (Normal dark-gray AA fringe)
+constexpr uint8_t kGrayLight = 0x8;  // (MSB=1, LSB=0) ~70% from black (Light/Normal/Dark light-gray AA fringe)
 bool g_darkBg = false;
 uint8_t* g_lsb = nullptr;
 uint8_t* g_msb = nullptr;
@@ -120,7 +123,9 @@ bool overlayGray() {
     for (uint8_t bit = 0; bit < 8; ++bit) {
       const uint8_t mask = 0x80 >> bit;
       if (((l | m) & mask) == 0) continue;
-      const uint8_t rawLevel = (m & mask) && !(l & mask) ? kGrayLight : kGrayDark;
+      const bool lb = (l & mask) != 0;
+      const bool mb = (m & mask) != 0;
+      const uint8_t rawLevel = (mb && !lb) ? kGrayLight : (!mb && lb) ? kGrayMid : kGrayDark;
       const uint8_t level = g_darkBg ? static_cast<uint8_t>(15 - rawLevel) : rawLevel;
       uint8_t& pair = px[bit / 2];
       pair = (bit & 1) ? static_cast<uint8_t>((pair & 0x0F) | (level << 4)) : static_cast<uint8_t>((pair & 0xF0) | level);
@@ -152,7 +157,19 @@ enum class Draw : uint8_t {
   TunedClean,   // clear cycles, then every pixel from white with the calibration table
 };
 
+void (*g_busyCb)(bool) = nullptr;
+bool g_cleanResyncPending = false;
+struct PanelBusyGuard {
+  PanelBusyGuard() {
+    if (g_busyCb) g_busyCb(true);
+  }
+  ~PanelBusyGuard() {
+    if (g_busyCb) g_busyCb(false);
+  }
+};
+
 void drawFront(Draw how) {
+  const PanelBusyGuard busyGuard;
   const int64_t startUs = esp_timer_get_time();
   epd_poweron();
   if (!metalioplus::panelPowerGood()) {
@@ -192,13 +209,23 @@ void drawFront(Draw how) {
   };
   enum EpdDrawError err = run();
   if (err & EPD_DRAW_EMPTY_LINE_QUEUE) {
-    // A line-stream fault aborts the waveform partway, leaving pixels half
-    // driven. EPDiy only records a frame as drawn when it succeeds, so running
-    // it again drives the same pixels from their recorded level to the target.
-    LOG_ERR(TAG, "line stream fault; redrawing frame");
-    err = run();
-    // Still failing: drive every pixel on the next frame.
-    if (err != EPD_DRAW_SUCCESS) g_resyncPending = true;
+    // The glass can be left between levels after a truncated scan. Erase and
+    // redraw at a slower pixel clock (exact 160 MHz / 16 = 10 MHz divisor) to
+    // give the line producers more time.
+    constexpr int recoveryClockMhz = 10;
+    LOG_ERR(TAG, "line stream fault; clearing and redrawing at %d MHz", recoveryClockMhz);
+    epd_lcd_set_pixel_clock_MHz(recoveryClockMhz);
+    epd_hl_waveform(&g_hl, &MY_WAVEFORM);
+    how = Draw::Clean;
+    for (int retry = 0; retry < 2 && (err != EPD_DRAW_SUCCESS); ++retry) {
+      err = run();
+    }
+    epd_lcd_set_pixel_clock_MHz(E0470A14_AF.bus_speed);
+    // Still failing: force a clean redraw from white on the next frame.
+    if (err != EPD_DRAW_SUCCESS) {
+      g_resyncPending = true;
+      g_cleanResyncPending = true;
+    }
   }
   // Leaving the TPS65185 rails up between frames holds VCOM on the glass, which
   // EPDiy advises against, so they are dropped after every frame.
@@ -262,8 +289,8 @@ void EpdiyDriver::skipInitialResync() { g_resyncPending = false; }
 
 void EpdiyDriver::deepSleep(EpdBus& bus) {
   (void)bus;
-  // Match wake's clear and full GC16 redraw, using the completed sleep image.
-  if (g_started && g_glassMatchesFront) drawFront(Draw::Clean);
+  // SleepActivity already flushes the completed sleep screen before deepSleep() runs;
+  // a clean redraw here would cause a redundant double flash right before power-off.
   epd_poweroff();
 }
 
@@ -279,8 +306,9 @@ void EpdiyDriver::display(EpdBus& bus, const uint8_t* fb, const uint8_t* prev, R
   // the changed ones left traces of earlier DU frames in areas that stayed white.
   Draw how = mode == RefreshMode::Full ? Draw::Clean : mode == RefreshMode::Half ? Draw::Gc16All : Draw::Gc16Reinforced;
   if (g_resyncPending || g_firstFrameAllPixels) {
-    how = Draw::Gc16All;
+    how = g_cleanResyncPending ? Draw::Clean : Draw::Gc16All;
     g_resyncPending = false;
+    g_cleanResyncPending = false;
     g_firstFrameAllPixels = false;
   } else if (how == Draw::Gc16Reinforced && changed == 0 && g_glassMatchesFront) {
     return;  // nothing to drive; skip the TPS65185 power-up
@@ -326,8 +354,9 @@ void EpdiyDriver::displayGray(EpdBus& bus, const uint8_t* fb, bool turnOff, cons
     if (g_baseMode == RefreshMode::Full) how = Draw::Clean;
     if (g_baseMode == RefreshMode::Half) how = Draw::Gc16All;
     if (g_resyncPending || g_firstFrameAllPixels) {
-      how = Draw::Gc16All;
+      how = g_cleanResyncPending ? Draw::Clean : Draw::Gc16All;
       g_resyncPending = false;
+      g_cleanResyncPending = false;
       g_firstFrameAllPixels = false;
     }
     g_basePending = false;
@@ -346,8 +375,9 @@ void EpdiyDriver::displayGrayFrame(EpdBus& bus, const uint8_t* fb, RefreshMode m
   g_basePending = false;
   Draw how = mode == RefreshMode::Full ? Draw::Clean : mode == RefreshMode::Half ? Draw::Gc16All : Draw::Gc16Reinforced;
   if (g_resyncPending || g_firstFrameAllPixels) {
-    how = Draw::Gc16All;
+    how = g_cleanResyncPending ? Draw::Clean : Draw::Gc16All;
     g_resyncPending = false;
+    g_cleanResyncPending = false;
     g_firstFrameAllPixels = false;
   }
   drawFront(how);
@@ -427,8 +457,9 @@ bool EpdiyDriver::displayGray16Image(EpdBus& bus, const uint8_t* levels, bool tu
   // cleared screen, so its levels are the table's own.
   Draw how = g_tuned ? (fast ? Draw::Tuned : Draw::TunedClean) : (fast ? Draw::Gc16Reinforced : Draw::Gc16All);
   if (g_resyncPending || g_firstFrameAllPixels) {
-    how = Draw::Gc16All;
+    how = g_cleanResyncPending ? Draw::Clean : Draw::Gc16All;
     g_resyncPending = false;
+    g_cleanResyncPending = false;
     g_firstFrameAllPixels = false;
   } else if (g_tuned && g_deepInk) {
     how = Draw::TunedClean;
@@ -443,6 +474,12 @@ PanelDriver& epdiyDriver() {
   static EpdiyDriver instance;
   return instance;
 }
+
+void setPanelBusyCallback(PanelBusyCallback cb) { g_busyCb = cb; }
+
+#else
+
+void setPanelBusyCallback(PanelBusyCallback cb) { (void)cb; }
 
 #endif  // FREEINK_DRIVER_EPDIY
 

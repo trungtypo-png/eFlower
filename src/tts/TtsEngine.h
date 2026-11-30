@@ -1,20 +1,25 @@
 #pragma once
 
 #include <AudioManager.h>
+#include <BoardConfig.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 
 #include <atomic>
 #include <cstdint>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <vector>
 
 class Page;
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS && FREEINK_CAP_AUDIO
+class OfflineVttsRunner;
+#endif
 
 class TtsEngine {
  public:
-  enum class Phase : uint8_t { Idle, ConnectingWifi, LoadingAudio, Playing, Prefetching, PrefetchDone, Error };
+  enum class Phase : uint8_t { Idle, ConnectingWifi, LoadingAudio, Playing, Paused, Prefetching, PrefetchDone, Error };
 
   struct PageJob {
     int spine = 0;
@@ -23,7 +28,20 @@ class TtsEngine {
     std::string cachePath;
     std::string bookId;
     int chunkIdx = 0;
+    size_t localStart = 0;
+    size_t localEnd = 0;
   };
+
+  struct ActiveHighlight {
+    int spine = -1;
+    int page = -1;
+    size_t localStart = 0;
+    size_t localEnd = 0;
+    uint32_t seq = 0;
+    bool valid = false;
+  };
+
+  enum class ReaderAction : uint8_t { None = 0, StartOrToggle, Stop, JumpToReadingPos };
 
   struct ChunkSpan {
     std::string text;
@@ -94,6 +112,7 @@ class TtsEngine {
 
   // Downloads & speaks a short test sentence using current settings.
   bool speakTestText(const std::string& text);
+  bool playVoiceSample(const std::string& voice);
 
   void tick();
   bool takePageFinished();
@@ -109,7 +128,22 @@ class TtsEngine {
   bool preCookChapterOnServer(const std::string& bookHash, ChapterInput chapter);
 
   void stop();
+  void pause();
+  void resume();
+  void togglePause();
+  bool isPaused() const { return audio_.isPaused(); }
   void setVolume(uint8_t vol);
+  void setSpeedX100(uint16_t speedX100);
+
+  ActiveHighlight activeHighlight() const;
+  bool readingPosition(int& outSpine, int& outPage) const;
+  void setFollowingPage(const bool following) { followingPage_.store(following); }
+  bool isFollowingPage() const { return followingPage_.load(); }
+  void setReaderInBook(const bool inBook) { readerInBook_.store(inBook); }
+  bool isReaderInBook() const { return readerInBook_.load(); }
+  void requestReaderAction(const ReaderAction action) { readerAction_.store(action); }
+  ReaderAction takeReaderAction() { return readerAction_.exchange(ReaderAction::None); }
+  bool isBtConnected() const;
 
   bool isActive() const { return active_.load(); }
   bool isPlaying() const { return audio_.isPlaying(); }
@@ -127,8 +161,12 @@ class TtsEngine {
 
  private:
   TtsEngine() = default;
+  ~TtsEngine();
 
   void setStatus(Phase p, const std::string& text);
+  void publishChapterHighlight(int spine, size_t chStartByte, size_t chEndByte,
+                               const std::vector<size_t>& pageEndBytes);
+  void publishLocalHighlight(int spine, int page, size_t localStart, size_t localEnd);
   bool startAudioFile(const std::string& path);
   bool startAudioFileAtOffset(const std::string& path, size_t dataOffset, uint32_t startMs);
   void installGaplessCallback();
@@ -168,6 +206,8 @@ class TtsEngine {
     int page = 0;
     int chunkIdx = 0;
     std::string cachePath;
+    size_t localStart = 0;
+    size_t localEnd = 0;
   };
   std::vector<PlaylistItem> playlist_;
   size_t playlistIdx_ = 0;
@@ -219,9 +259,22 @@ class TtsEngine {
   bool hasNavTarget_ = false;
   int crossedSpine_ = -1;
   bool hasChapterCrossed_ = false;
+
+  ActiveHighlight activeHighlight_;
+  int readingSpine_ = -1;
+  int readingPage_ = -1;
+  std::atomic<bool> followingPage_{true};
+  std::atomic<bool> readerInBook_{false};
+  std::atomic<ReaderAction> readerAction_{ReaderAction::None};
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS && FREEINK_CAP_AUDIO
+  std::unique_ptr<OfflineVttsRunner> offlineRunner_;
+  bool offlineChapterMode_ = false;
+  int offlineSpine_ = -1;
+  std::vector<size_t> offlinePageEndBytes_;
+#endif
   std::vector<PageJob> expandJobsToChunks(const std::string& bookHash, const std::vector<PageJob>& pageJobs) const;
   std::vector<PageJob> buildChapterChunkJobs(const std::string& bookHash, const ChapterInput& chapter,
-                                             size_t startChunkIdx = 0) const;
+                                             size_t startChunkIdx = 0, size_t startOffset = 0) const;
   std::vector<std::string> inFlightPaths_;
   std::string statusText_;
   std::string prefetchDoneText_;

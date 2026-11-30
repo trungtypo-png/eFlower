@@ -24,7 +24,11 @@
 #include <memory>
 
 #include "TtsSettingsStore.h"
+#include "TtsVoices.h"
 #include "WifiCredentialStore.h"
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS && FREEINK_CAP_AUDIO
+#include "tts/OfflineVttsRunner.h"
+#endif
 
 namespace {
 constexpr char kTtsCacheRoot[] = "/.crosspoint/tts_cache";
@@ -132,7 +136,7 @@ std::string TtsEngine::cachePathFor(const std::string& bookHash, const int spine
 std::string TtsEngine::cachePathForChunk(const std::string& bookHash, const int spine, const int page, const int chunk,
                                          const std::string& chunkText) {
   TTS_SETTINGS.ensureLoaded();
-  const std::string cfgSig = TTS_SETTINGS.getVoice() + "|" + TTS_SETTINGS.getSpeedString() + "|e" +
+  const std::string cfgSig = TTS_SETTINGS.getVoice() + "|1.00|e" +
                              std::to_string(TTS_SETTINGS.getEmotionLevel()) + "|s" + TTS_SETTINGS.getSceneToneString() +
                              "|v" + TTS_SETTINGS.getVoiceVarianceString() + "|v2|" + chunkText;
   const std::string cfgHex = formatHex32(fnv1a32(cfgSig));
@@ -145,7 +149,7 @@ std::string TtsEngine::cachePathForChunk(const std::string& bookHash, const int 
 std::string TtsEngine::cachePathForChapterChunk(const std::string& bookHash, const int spine, const int chunkIdx,
                                                 const std::string& chunkText) {
   TTS_SETTINGS.ensureLoaded();
-  const std::string cfgSig = TTS_SETTINGS.getVoice() + "|" + TTS_SETTINGS.getSpeedString() + "|e" +
+  const std::string cfgSig = TTS_SETTINGS.getVoice() + "|1.00|e" +
                              std::to_string(TTS_SETTINGS.getEmotionLevel()) + "|s" + TTS_SETTINGS.getSceneToneString() +
                              "|v" + TTS_SETTINGS.getVoiceVarianceString() + "|v2|" + chunkText;
   const std::string h = formatHex32(fnv1a32(cfgSig));
@@ -157,7 +161,7 @@ std::string TtsEngine::cachePathForChapterChunk(const std::string& bookHash, con
 
 std::string TtsEngine::cachePathForWholeChapterWav(const std::string& bookHash, const int spine) {
   TTS_SETTINGS.ensureLoaded();
-  const std::string cfgSig = TTS_SETTINGS.getVoice() + "|" + TTS_SETTINGS.getSpeedString() + "|e" +
+  const std::string cfgSig = TTS_SETTINGS.getVoice() + "|1.00|e" +
                              std::to_string(TTS_SETTINGS.getEmotionLevel()) + "|s" + TTS_SETTINGS.getSceneToneString() +
                              "|v" + TTS_SETTINGS.getVoiceVarianceString() + "|v2_full";
   const std::string h = formatHex32(fnv1a32(cfgSig));
@@ -168,7 +172,7 @@ std::string TtsEngine::cachePathForWholeChapterWav(const std::string& bookHash, 
 
 std::string TtsEngine::cachePathForWholeChapterMap(const std::string& bookHash, const int spine) {
   TTS_SETTINGS.ensureLoaded();
-  const std::string cfgSig = TTS_SETTINGS.getVoice() + "|" + TTS_SETTINGS.getSpeedString() + "|e" +
+  const std::string cfgSig = TTS_SETTINGS.getVoice() + "|1.00|e" +
                              std::to_string(TTS_SETTINGS.getEmotionLevel()) + "|s" + TTS_SETTINGS.getSceneToneString() +
                              "|v" + TTS_SETTINGS.getVoiceVarianceString() + "|v2_full";
   const std::string h = formatHex32(fnv1a32(cfgSig));
@@ -323,6 +327,7 @@ bool TtsEngine::playTestBeep(const int hz, const int ms) {
   state->total = static_cast<uint32_t>(clampedMs) * 16u;
   state->fade = std::min<uint32_t>(160u, state->total / 2u);
   audio_.setVolume(TTS_SETTINGS.getVolume());
+  audio_.setSpeed(1.0f);
   return audio_.playPcmStream(
       [state](uint8_t* dst, size_t len) -> int {
         static constexpr int16_t kQuarterSine[17] = {0,     2352,  4682,  6967,  9184,  11313, 13334, 15226, 16971,
@@ -422,6 +427,19 @@ void TtsEngine::installGaplessCallback() {
       ++playlistIdx_;
       const int curSpine = playlist_[playlistIdx_].spine;
       const int curPage = playlist_[playlistIdx_].page;
+      const size_t curLocalStart = playlist_[playlistIdx_].localStart;
+      const size_t curLocalEnd = playlist_[playlistIdx_].localEnd;
+      readingSpine_ = curSpine;
+      readingPage_ = curPage;
+      if (!activeHighlight_.valid || activeHighlight_.spine != curSpine || activeHighlight_.page != curPage ||
+          activeHighlight_.localStart != curLocalStart || activeHighlight_.localEnd != curLocalEnd) {
+        activeHighlight_.spine = curSpine;
+        activeHighlight_.page = curPage;
+        activeHighlight_.localStart = curLocalStart;
+        activeHighlight_.localEnd = curLocalEnd;
+        activeHighlight_.seq++;
+        activeHighlight_.valid = (curSpine >= 0 && curLocalEnd > curLocalStart);
+      }
       if (curSpine != lastNotifiedSpine_ || curPage != lastNotifiedPage_) {
         navTargetSpine_ = curSpine;
         navTargetPage_ = curPage;
@@ -456,6 +474,7 @@ bool TtsEngine::startAudioFileAtOffset(const std::string& path, const size_t dat
     src.read = [file](uint8_t* dst, size_t len) -> int { return file->read(dst, len); };
     src.seek = [file](size_t pos) -> bool { return file->seek(pos); };
     audio_.setVolume(TTS_SETTINGS.getVolume());
+    audio_.setSpeed(static_cast<float>(TTS_SETTINGS.getSpeedX100()) / 100.0f);
     if (audio_.playAtOffset(src, dataOffset, startMs, false)) {
       wasPlaying_ = true;
       return true;
@@ -706,18 +725,20 @@ bool TtsEngine::prefetchOffline(const std::string& bookHash, const int currentSp
 }
 
 std::vector<TtsEngine::PageJob> TtsEngine::buildChapterChunkJobs(const std::string& bookHash, const ChapterInput& chapter,
-                                                                 const size_t startChunkIdx) const {
+                                                               const size_t startChunkIdx, const size_t startOffset) const {
   std::vector<PageJob> jobs;
   const auto spans = splitTextSpans(chapter.text, 220);
   if (spans.empty() || startChunkIdx >= spans.size()) return jobs;
   jobs.reserve(spans.size() - startChunkIdx);
   for (size_t i = startChunkIdx; i < spans.size(); ++i) {
     const auto& sp = spans[i];
+    const size_t textStart = std::max(sp.startByte, startOffset);
+    if (textStart >= sp.endByte) continue;
     int targetPage = 0;
     if (!chapter.pageEndBytes.empty()) {
       targetPage = static_cast<int>(chapter.pageEndBytes.size()) - 1;
       for (size_t p = 0; p < chapter.pageEndBytes.size(); ++p) {
-        if (chapter.pageEndBytes[p] > sp.startByte) {
+        if (chapter.pageEndBytes[p] > textStart) {
           targetPage = static_cast<int>(p);
           break;
         }
@@ -727,8 +748,18 @@ std::vector<TtsEngine::PageJob> TtsEngine::buildChapterChunkJobs(const std::stri
     j.spine = chapter.spine;
     j.page = targetPage;
     j.chunkIdx = static_cast<int>(i);
-    j.text = sp.text;
-    j.cachePath = cachePathForChapterChunk(bookHash, chapter.spine, static_cast<int>(i), sp.text);
+    j.text = sp.text.substr(textStart - sp.startByte);
+    const size_t firstNonSpace = j.text.find_first_not_of(" \t\r\n");
+    if (firstNonSpace != std::string::npos) j.text.erase(0, firstNonSpace);
+    size_t pageBase = 0;
+    if (targetPage > 0 && static_cast<size_t>(targetPage - 1) < chapter.pageEndBytes.size()) {
+      pageBase = chapter.pageEndBytes[static_cast<size_t>(targetPage - 1)];
+      if (pageBase < chapter.text.size() && chapter.text[pageBase] == ' ') ++pageBase;
+    }
+    const size_t adjStart = textStart + (firstNonSpace != std::string::npos ? firstNonSpace : 0);
+    j.localStart = adjStart > pageBase ? (adjStart - pageBase) : 0;
+    j.localEnd = sp.endByte > pageBase ? (sp.endByte - pageBase) : 0;
+    j.cachePath = cachePathForChapterChunk(bookHash, chapter.spine, static_cast<int>(i), j.text);
     j.bookId = chapter.bookId;
     jobs.push_back(std::move(j));
   }
@@ -737,6 +768,62 @@ std::vector<TtsEngine::PageJob> TtsEngine::buildChapterChunkJobs(const std::stri
 
 bool TtsEngine::startChapterPlayback(const std::string& bookHash, ChapterInput currentChapter,
                                      std::vector<ChapterInput> upcomingChapters) {
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS && FREEINK_CAP_AUDIO
+  if (const auto* offVoice = findOfflineVoice(TTS_SETTINGS.getVoice().c_str())) {
+    if (!ensureAudioRoute()) {
+      setStatus(Phase::Error, tr(STR_TTS_OPEN_FAILED));
+      return false;
+    }
+    stopPrefetchTask();
+    if (offlineRunner_) offlineRunner_->stop(audio_);
+    audio_.stop();
+    wasPlaying_ = false;
+    pageFinished_ = false;
+    audio_.setVolume(TTS_SETTINGS.getVolume());
+    audio_.setSpeed(static_cast<float>(TTS_SETTINGS.getSpeedX100()) / 100.0f);
+    setStatus(Phase::LoadingAudio, tr(STR_TTS_LOADING_OFFLINE));
+    if (!offlineRunner_) offlineRunner_.reset(new (std::nothrow) OfflineVttsRunner());
+    if (!offlineRunner_) {
+      setStatus(Phase::Error, tr(STR_TTS_ERR_UNEXPECTED));
+      return false;
+    }
+    const int curSpine = currentChapter.spine;
+    const int curStartPage = currentChapter.startPage;
+    std::vector<size_t> pageEndsCopy = currentChapter.pageEndBytes;
+    std::string err;
+    if (!offlineRunner_->startChapter(*offVoice, curSpine, std::move(currentChapter.text), pageEndsCopy, curStartPage,
+                                      audio_, err)) {
+      setStatus(Phase::Error, err.empty() ? tr(STR_TTS_OPEN_FAILED) : err);
+      return false;
+    }
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      playlist_.clear();
+      playlistIdx_ = 0;
+      wholeChapterMode_ = false;
+      wholeChapterReady_ = false;
+      offlineChapterMode_ = true;
+      offlineSpine_ = curSpine;
+      offlinePageEndBytes_ = std::move(pageEndsCopy);
+      activeBookHash_ = bookHash;
+      activeSpine_ = curSpine;
+      readingSpine_ = curSpine;
+      readingPage_ = curStartPage;
+      lastNotifiedSpine_ = curSpine;
+      lastNotifiedPage_ = curStartPage;
+      hasNavTarget_ = false;
+      hasChapterCrossed_ = false;
+      refillRequested_ = false;
+      playlistEof_ = false;
+      activeHighlight_ = {};
+    }
+    active_ = true;
+    stopRequested_ = false;
+    wasPlaying_ = true;
+    setStatus(Phase::Playing, "");
+    return true;
+  }
+#endif
   if (TTS_SETTINGS.getServerUrl().empty()) {
     setStatus(Phase::Error, tr(STR_TTS_ERR_NO_KEY));
     return false;
@@ -824,10 +911,10 @@ bool TtsEngine::startChapterPlayback(const std::string& bookHash, ChapterInput c
     }
   }
 
-  std::vector<PageJob> allJobs = buildChapterChunkJobs(bookHash, currentChapter, startIdx);
+  std::vector<PageJob> allJobs = buildChapterChunkJobs(bookHash, currentChapter, startIdx, startOffset);
 
   for (auto& up : upcomingChapters) {
-    if (allJobs.size() < 35) {
+    if (startOffset == 0 && allJobs.size() < 35) {
       auto upJobs = buildChapterChunkJobs(bookHash, up, 0);
       allJobs.insert(allJobs.end(), std::make_move_iterator(upJobs.begin()), std::make_move_iterator(upJobs.end()));
     }
@@ -870,7 +957,7 @@ bool TtsEngine::startChapterPlayback(const std::string& bookHash, ChapterInput c
   newPlaylist.reserve(allJobs.size());
   std::vector<PageJob> missing;
   for (auto& j : allJobs) {
-    newPlaylist.push_back(PlaylistItem{j.spine, j.page, j.chunkIdx, j.cachePath});
+    newPlaylist.push_back(PlaylistItem{j.spine, j.page, j.chunkIdx, j.cachePath, j.localStart, j.localEnd});
     if (!isValidWavFile(j.cachePath)) {
       missing.push_back(std::move(j));
     }
@@ -900,7 +987,10 @@ bool TtsEngine::startChapterPlayback(const std::string& bookHash, ChapterInput c
     nextChapterDownloadRequested_ = false;
     pendingWholeHandoff_ = false;
     pendingWholeMapPath_.clear();
-    pendingV2Text_ = std::move(currentChapter.text);
+    // The V2 server synthesizes from the beginning of its input. For a resume
+    // without a whole-chapter WAV on the device, upload the remaining chunks only.
+    pendingV2Text_.clear();
+    if (startOffset == 0) pendingV2Text_ = std::move(currentChapter.text);
     pendingV2BookId_ = std::move(currentChapter.bookId);
     pendingV2Spine_ = curSpine;
     pendingV2StartOffset_ = startOffset;
@@ -911,6 +1001,8 @@ bool TtsEngine::startChapterPlayback(const std::string& bookHash, ChapterInput c
     activeChunkIdx_ = 0;
     activeBookHash_ = bookHash;
     activeSpine_ = curSpine;
+    readingSpine_ = curSpine;
+    readingPage_ = curStartPage;
     lastNotifiedSpine_ = curSpine;
     lastNotifiedPage_ = curStartPage;
     hasNavTarget_ = false;
@@ -937,6 +1029,22 @@ bool TtsEngine::startChapterPlayback(const std::string& bookHash, ChapterInput c
       active_ = false;
       setStatus(Phase::Error, tr(STR_TTS_OPEN_FAILED));
       return false;
+    }
+    {
+      int hlSpine = -1;
+      int hlPage = -1;
+      size_t hlStart = 0;
+      size_t hlEnd = 0;
+      {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (!playlist_.empty()) {
+          hlSpine = playlist_[0].spine;
+          hlPage = playlist_[0].page;
+          hlStart = playlist_[0].localStart;
+          hlEnd = playlist_[0].localEnd;
+        }
+      }
+      if (hlSpine >= 0) publishLocalHighlight(hlSpine, hlPage, hlStart, hlEnd);
     }
     setStatus(Phase::Playing, "");
     if (!missing.empty()) {
@@ -1019,7 +1127,7 @@ bool TtsEngine::appendChapterToPlaylist(const std::string& bookHash, const Chapt
   if (playlist_.empty()) return false;
   playlist_.reserve(playlist_.size() + jobs.size());
   for (auto& j : jobs) {
-    playlist_.push_back(PlaylistItem{j.spine, j.page, j.chunkIdx, std::move(j.cachePath)});
+    playlist_.push_back(PlaylistItem{j.spine, j.page, j.chunkIdx, std::move(j.cachePath), j.localStart, j.localEnd});
   }
   tailSpine_ = playlist_.back().spine;
   tailNextChunkIdx_ = static_cast<size_t>(playlist_.back().chunkIdx) + 1;
@@ -1127,9 +1235,8 @@ bool TtsEngine::preCookChapterOnServer(const std::string& bookHash, ChapterInput
       const std::string apiKey = TTS_SETTINGS.getApiKey();
       if (!apiKey.empty()) http.addHeader("Authorization", "Bearer " + apiKey);
 
-      char speedBuf[12];
-      const uint16_t sp = TTS_SETTINGS.getSpeedX100();
-      snprintf(speedBuf, sizeof(speedBuf), "%u.%02u", static_cast<unsigned>(sp / 100), static_cast<unsigned>(sp % 100));
+      // Synthesize at 1.00x on server; live pitch-preserving speed runs on-device via sonic.
+      const char* speedBuf = "1.00";
 
       JsonDocument doc;
       doc["book_id"] = ch.bookId;
@@ -1186,6 +1293,37 @@ bool TtsEngine::preCookChapterOnServer(const std::string& bookHash, ChapterInput
 }
 
 bool TtsEngine::refillFromChapter(const std::string& bookHash, ChapterInput chapter, const size_t startChunkIdx) {
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS && FREEINK_CAP_AUDIO
+  if (offlineChapterMode_) {
+    const auto* offVoice = findOfflineVoice(TTS_SETTINGS.getVoice().c_str());
+    if (!offVoice || !offlineRunner_) return false;
+    const int nextSpine = chapter.spine;
+    std::vector<size_t> pageEndsCopy = chapter.pageEndBytes;
+    std::string err;
+    audio_.setVolume(TTS_SETTINGS.getVolume());
+    audio_.setSpeed(static_cast<float>(TTS_SETTINGS.getSpeedX100()) / 100.0f);
+    if (!offlineRunner_->startChapter(*offVoice, nextSpine, std::move(chapter.text), pageEndsCopy, 0, audio_, err)) {
+      return false;
+    }
+    std::lock_guard<std::mutex> lock(mutex_);
+    offlineSpine_ = nextSpine;
+    offlinePageEndBytes_ = std::move(pageEndsCopy);
+    activeSpine_ = nextSpine;
+    readingSpine_ = nextSpine;
+    readingPage_ = 0;
+    navTargetSpine_ = nextSpine;
+    navTargetPage_ = 0;
+    hasNavTarget_ = true;
+    crossedSpine_ = nextSpine;
+    hasChapterCrossed_ = true;
+    lastNotifiedSpine_ = nextSpine;
+    lastNotifiedPage_ = 0;
+    refillRequested_ = false;
+    playlistEof_ = false;
+    wasPlaying_ = true;
+    return true;
+  }
+#endif
   auto jobs = buildChapterChunkJobs(bookHash, chapter, startChunkIdx);
   chapter.text.clear();
   chapter.text.shrink_to_fit();
@@ -1197,7 +1335,7 @@ bool TtsEngine::refillFromChapter(const std::string& bookHash, ChapterInput chap
   added.reserve(jobs.size());
   std::vector<PageJob> missing;
   for (auto& j : jobs) {
-    added.push_back(PlaylistItem{j.spine, j.page, j.chunkIdx, j.cachePath});
+    added.push_back(PlaylistItem{j.spine, j.page, j.chunkIdx, j.cachePath, j.localStart, j.localEnd});
     if (!isValidWavFile(j.cachePath)) {
       missing.push_back(std::move(j));
     }
@@ -1278,6 +1416,45 @@ bool TtsEngine::speakTestText(const std::string& text) {
   job.text = text;
   job.cachePath = std::string(kTtsCacheRoot) + "/test_" + formatHex32(fnv1a32(text + TTS_SETTINGS.getVoice())) + ".wav";
   return startPlayback("_test", 0, {job});
+}
+
+bool TtsEngine::playVoiceSample(const std::string& voice) {
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS && FREEINK_CAP_AUDIO
+  if (const auto* offVoice = findOfflineVoice(voice.c_str())) {
+    stop();
+    if (!ensureAudioRoute()) {
+      setStatus(Phase::Error, tr(STR_TTS_OPEN_FAILED));
+      return false;
+    }
+    audio_.setVolume(TTS_SETTINGS.getVolume());
+    audio_.setSpeed(1.0f);
+    if (!offlineRunner_) offlineRunner_.reset(new (std::nothrow) OfflineVttsRunner());
+    if (!offlineRunner_) {
+      setStatus(Phase::Error, tr(STR_TTS_ERR_UNEXPECTED));
+      return false;
+    }
+    const char* sample = offVoice->isEnglishSample
+                             ? "Hello, this is the offline reading voice on your e-reader."
+                             : "Xin chào, đây là giọng đọc sách ngoại tuyến trên máy.";
+    std::string err;
+    if (!offlineRunner_->startSample(*offVoice, sample, audio_, err)) {
+      setStatus(Phase::Error, err.empty() ? tr(STR_TTS_OPEN_FAILED) : err);
+      return false;
+    }
+    return true;
+  }
+#endif
+  const std::string path = "/.crosspoint/tts-voices/" + formatHex32(fnv1a32(voice)) + ".wav";
+  if (!isValidWavFile(path)) {
+    setStatus(Phase::Error, tr(STR_TTS_SAMPLE_MISSING));
+    return false;
+  }
+  stop();
+  if (!ensureAudioRoute() || !startAudioFile(path)) {
+    setStatus(Phase::Error, tr(STR_TTS_OPEN_FAILED));
+    return false;
+  }
+  return true;
 }
 
 bool TtsEngine::launchPrefetch(std::vector<PageJob> jobs, std::string firstPlayPath) {
@@ -1410,8 +1587,9 @@ void TtsEngine::runPrefetchTask(std::vector<PageJob> jobs) {
   const std::string baseUrl = TTS_SETTINGS.getServerUrl();
   const std::string apiKey = TTS_SETTINGS.getApiKey();
   const std::string voice = TTS_SETTINGS.getVoice();
-  const std::string rate = TTS_SETTINGS.getRateString();
-  const uint16_t speedX100 = TTS_SETTINGS.getSpeedX100();
+  // Synthesize at 1.00x on server; live pitch-preserving speed runs on-device via sonic.
+  const std::string rate = "+0%";
+  const uint16_t speedX100 = 100;
   const uint8_t emotionLevel = TTS_SETTINGS.getEmotionLevel();
   const std::string sceneTone = TTS_SETTINGS.getSceneToneString();
   const std::string voiceVariance = TTS_SETTINGS.getVoiceVarianceString();
@@ -1985,6 +2163,41 @@ void TtsEngine::runPrefetchTask(std::vector<PageJob> jobs) {
 }
 
 void TtsEngine::tick() {
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS && FREEINK_CAP_AUDIO
+  if (offlineChapterMode_) {
+    if (!active_.load() || stopRequested_.load()) return;
+    if (audio_.isPaused()) return;
+    if (offlineRunner_) {
+      const auto hl = offlineRunner_->currentHighlight();
+      if (hl.valid) {
+        publishChapterHighlight(hl.spine, hl.startByte, hl.endByte, offlinePageEndBytes_);
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (hl.page != lastNotifiedPage_ || hl.spine != lastNotifiedSpine_) {
+          navTargetSpine_ = hl.spine;
+          navTargetPage_ = hl.page;
+          hasNavTarget_ = true;
+          lastNotifiedSpine_ = hl.spine;
+          lastNotifiedPage_ = hl.page;
+        }
+      }
+      if (offlineRunner_->takeChapterFinished()) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (playlistEof_) {
+          offlineChapterMode_ = false;
+          active_ = false;
+          setStatus(Phase::Idle, "");
+        } else if (!refillRequested_) {
+          refillRequested_ = true;
+          tailSpine_ = offlineSpine_ + 1;
+          tailNextChunkIdx_ = 0;
+        }
+      }
+    }
+    return;
+  }
+#endif
+  if (audio_.isPaused()) return;
+
   if (wholeChapterReady_.exchange(false) && !stopRequested_ && active_) {
     if (!startAudioFileAtOffset(wholeChapterWavPath_, wholeChapterStartOffset_, wholeChapterStartMs_)) {
       active_ = false;
@@ -1998,18 +2211,24 @@ void TtsEngine::tick() {
   if (wholeChapterMode_ && active_ && !stopRequested_ && audio_.isPlaying()) {
     const uint32_t ms = audio_.playedMs();
     size_t bytePos = 0;
+    size_t byteEnd = 0;
     bool foundAlign = false;
+    int hlSpine = -1;
+    std::vector<size_t> hlPageEnds;
     {
       std::lock_guard<std::mutex> lock(mutex_);
       for (const auto& al : chapterAlignment_) {
         if (al.msStart <= ms) {
           bytePos = al.startByte;
+          byteEnd = al.endByte;
           foundAlign = true;
         } else {
           break;
         }
       }
       if (foundAlign && !chapterPageEndBytes_.empty()) {
+        hlSpine = wholeChapterSpine_;
+        hlPageEnds = chapterPageEndBytes_;
         int targetPage = static_cast<int>(chapterPageEndBytes_.size()) - 1;
         for (size_t p = 0; p < chapterPageEndBytes_.size(); ++p) {
           if (chapterPageEndBytes_[p] > bytePos) {
@@ -2025,6 +2244,9 @@ void TtsEngine::tick() {
           lastNotifiedPage_ = targetPage;
         }
       }
+    }
+    if (foundAlign && hlSpine >= 0) {
+      publishChapterHighlight(hlSpine, bytePos, byteEnd, hlPageEnds);
     }
     if (wholeChapterDurationMs_ > 0 && ms + 60000u >= wholeChapterDurationMs_ && !nextChapterKey_.empty() &&
         !nextChapterDownloadRequested_ && !prefetching_.load()) {
@@ -2179,16 +2401,29 @@ void TtsEngine::tick() {
       setStatus(Phase::Error, tr(STR_TTS_OPEN_FAILED));
     } else {
       setStatus(Phase::Playing, "");
-      if (emitNavAfterStart) {
+      int hlSpine = -1;
+      int hlPage = -1;
+      size_t hlStart = 0;
+      size_t hlEnd = 0;
+      {
         std::lock_guard<std::mutex> lock(mutex_);
-        navTargetSpine_ = nextSpine;
-        navTargetPage_ = nextPage;
-        hasNavTarget_ = true;
-        if (emitCrossAfterStart) {
-          crossedSpine_ = nextSpine;
-          hasChapterCrossed_ = true;
+        if (playlistIdx_ < playlist_.size()) {
+          hlSpine = playlist_[playlistIdx_].spine;
+          hlPage = playlist_[playlistIdx_].page;
+          hlStart = playlist_[playlistIdx_].localStart;
+          hlEnd = playlist_[playlistIdx_].localEnd;
+        }
+        if (emitNavAfterStart) {
+          navTargetSpine_ = nextSpine;
+          navTargetPage_ = nextPage;
+          hasNavTarget_ = true;
+          if (emitCrossAfterStart) {
+            crossedSpine_ = nextSpine;
+            hasChapterCrossed_ = true;
+          }
         }
       }
+      if (hlSpine >= 0) publishLocalHighlight(hlSpine, hlPage, hlStart, hlEnd);
     }
   }
 
@@ -2276,6 +2511,8 @@ void TtsEngine::tick() {
       int curSpine = -1;
       int curPage = -1;
       int prevSpine = -1;
+      size_t curLocalStart = 0;
+      size_t curLocalEnd = 0;
       bool hasNext = false;
       {
         std::lock_guard<std::mutex> lock(mutex_);
@@ -2285,11 +2522,14 @@ void TtsEngine::tick() {
           nextPath = playlist_[playlistIdx_].cachePath;
           curSpine = playlist_[playlistIdx_].spine;
           curPage = playlist_[playlistIdx_].page;
+          curLocalStart = playlist_[playlistIdx_].localStart;
+          curLocalEnd = playlist_[playlistIdx_].localEnd;
           hasNext = true;
         }
       }
       if (hasNext) {
         if (isValidWavFile(nextPath) && startAudioFile(nextPath)) {
+          publishLocalHighlight(curSpine, curPage, curLocalStart, curLocalEnd);
           std::lock_guard<std::mutex> lock(mutex_);
           if (curSpine != lastNotifiedSpine_ || curPage != lastNotifiedPage_) {
             navTargetSpine_ = curSpine;
@@ -2504,6 +2744,9 @@ void TtsEngine::stopPrefetchTask() {
 
 void TtsEngine::stop() {
   stopPrefetchTask();
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS && FREEINK_CAP_AUDIO
+  if (offlineRunner_) offlineRunner_->stop(audio_);
+#endif
   audio_.setNextSourceCallback(nullptr);
   active_ = false;
   waitingForFirstPage_ = false;
@@ -2524,6 +2767,14 @@ void TtsEngine::stop() {
     wholeChapterMode_ = false;
     wholeChapterReady_ = false;
     wholeChapterSpine_ = -1;
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS && FREEINK_CAP_AUDIO
+    offlineChapterMode_ = false;
+    offlineSpine_ = -1;
+    offlinePageEndBytes_.clear();
+#endif
+    activeHighlight_ = {};
+    readingSpine_ = -1;
+    readingPage_ = -1;
     chapterAlignment_.clear();
     chapterPageEndBytes_.clear();
     preCookSpinePending_ = -1;
@@ -2544,9 +2795,93 @@ void TtsEngine::stop() {
   setStatus(Phase::Idle, tr(STR_TTS_CANCELLED));
 }
 
+void TtsEngine::pause() {
+  if (!active_.load()) return;
+  audio_.setPaused(true);
+  setStatus(Phase::Paused, "Đã tạm dừng");
+}
+
+void TtsEngine::resume() {
+  if (!active_.load()) return;
+  audio_.setPaused(false);
+  setStatus(Phase::Playing, "Đang đọc...");
+}
+
+void TtsEngine::togglePause() {
+  if (!active_.load()) return;
+  if (audio_.isPaused()) {
+    resume();
+  } else {
+    pause();
+  }
+}
+
 void TtsEngine::setVolume(const uint8_t vol) {
   TTS_SETTINGS.setVolume(vol);
   audio_.setVolume(TTS_SETTINGS.getVolume());
+}
+
+void TtsEngine::setSpeedX100(const uint16_t speedX100) {
+  TTS_SETTINGS.setSpeedX100(speedX100);
+  audio_.setSpeed(static_cast<float>(TTS_SETTINGS.getSpeedX100()) / 100.0f);
+}
+
+TtsEngine::~TtsEngine() = default;
+
+void TtsEngine::publishChapterHighlight(const int spine, const size_t chStartByte, const size_t chEndByte,
+                                        const std::vector<size_t>& pageEndBytes) {
+  int targetPage = pageEndBytes.empty() ? 0 : static_cast<int>(pageEndBytes.size()) - 1;
+  for (size_t p = 0; p < pageEndBytes.size(); ++p) {
+    if (pageEndBytes[p] > chStartByte) {
+      targetPage = static_cast<int>(p);
+      break;
+    }
+  }
+  size_t pageBase = 0;
+  if (targetPage > 0 && static_cast<size_t>(targetPage - 1) < pageEndBytes.size()) {
+    pageBase = pageEndBytes[static_cast<size_t>(targetPage - 1)] + 1;
+  }
+  const size_t localStart = chStartByte > pageBase ? (chStartByte - pageBase) : 0;
+  const size_t localEnd = chEndByte > pageBase ? (chEndByte - pageBase) : 0;
+  publishLocalHighlight(spine, targetPage, localStart, localEnd);
+}
+
+void TtsEngine::publishLocalHighlight(const int spine, const int page, const size_t localStart,
+                                      const size_t localEnd) {
+  std::lock_guard<std::mutex> lock(mutex_);
+  readingSpine_ = spine;
+  readingPage_ = page;
+  if (activeHighlight_.valid && activeHighlight_.spine == spine && activeHighlight_.page == page &&
+      activeHighlight_.localStart == localStart && activeHighlight_.localEnd == localEnd) {
+    return;
+  }
+  activeHighlight_.spine = spine;
+  activeHighlight_.page = page;
+  activeHighlight_.localStart = localStart;
+  activeHighlight_.localEnd = localEnd;
+  activeHighlight_.seq++;
+  activeHighlight_.valid = (spine >= 0 && localEnd > localStart);
+}
+
+TtsEngine::ActiveHighlight TtsEngine::activeHighlight() const {
+  std::lock_guard<std::mutex> lock(mutex_);
+  return activeHighlight_;
+}
+
+bool TtsEngine::readingPosition(int& outSpine, int& outPage) const {
+  std::lock_guard<std::mutex> lock(mutex_);
+  if (readingSpine_ < 0 || readingPage_ < 0) return false;
+  outSpine = readingSpine_;
+  outPage = readingPage_;
+  return true;
+}
+
+bool TtsEngine::isBtConnected() const {
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  return freeink::metalio::isBtConnected();
+#else
+  return false;
+#endif
 }
 
 std::string TtsEngine::statusText() const {

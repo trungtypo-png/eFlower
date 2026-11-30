@@ -861,6 +861,35 @@ void testListRevealActionTargetsOneRow() {
   CHECK_EQ(hits.route(tap).action, 5);
 }
 
+void testListValueIconHasIndependentTouchAction() {
+  FakeDrawTarget draw;
+  DeviceContext device = makeDevice();
+  InputSnapshot input;
+  InteractionBuffer<8> hits;
+  Frame<8> frame(draw, device, input, hits);
+  static const uint8_t iconBits[72]{};
+  static const BitmapRef icon{iconBits, 24, 24};
+  const ListItem items[] = {{.label = "Voice", .actionValue = 7, .valueIcon = &icon}};
+  ListProps props;
+  props.items = items;
+  props.count = 1;
+  props.action = 5;
+  props.valueIconAction = 9;
+  props.rowHeight = 56;
+  props.scrollIndicator = false;
+  list(frame, Rect{0, 0, 160, 56}, props);
+
+  InputSnapshot tap;
+  tap.touchReleased = true;
+  tap.touchX = 142;
+  tap.touchY = 28;
+  CHECK_EQ(hits.route(tap).action, 9);
+  CHECK_EQ(hits.route(tap).value, 7);
+  tap.touchX = 20;
+  CHECK_EQ(hits.route(tap).action, 5);
+  CHECK_EQ(hits.route(tap).value, 7);
+}
+
 void testListClampsBadTopIndex() {
   FakeDrawTarget draw;
   DeviceContext device = makeDevice();
@@ -6388,6 +6417,7 @@ int main() {
   testListHelpers();
   testListVirtualization();
   testListRevealActionTargetsOneRow();
+  testListValueIconHasIndependentTouchAction();
   testListClampsBadTopIndex();
   testListItemsWindow();
   testListRowProvider();

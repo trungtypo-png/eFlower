@@ -1,6 +1,6 @@
 <p align="center"><img src="docs/images/logo.png" width="160" alt="WitchHunt for Metalio 4 Plus logo"></p>
 
-# WitchHunt for Metalio 4 Plus
+# eFlower for Metalio E-Ink4 Plus
 
 Custom e-reader firmware built specifically for the **Metalio E-Ink4 Plus**, based on [Witch(hunt) Reader](https://github.com/jpirnay/witchhunt-reader) and [crosspoint-reader](https://github.com/crosspoint-reader/crosspoint-reader). Reads EPUB, TXT, Markdown, and XTC books with full CSS layout, OpenType shaping, RTL, and vertical CJK support.
 
@@ -80,22 +80,9 @@ All gestures and physical buttons can be customized in **Settings → Controls**
 
 ## Download & Flash Firmware
 
-Prebuilt firmware binary is included directly in this repository:
+Download the factory image, OTA app image, or ZIP bundle from [eFlower 1.1.0 on GitHub Releases](https://github.com/trungtypo-png/witchhunt-reader/releases/tag/eFlower-1.1.0). Use the [eFlower Web Flasher and installation guide](https://trungtypo.com/blog/eflower-metalio-4-plus/) to choose the update mode for your device.
 
-- **[WitchHunt-2.53-Metalio-4-Plus.bin](releases/WitchHunt-2.53-Metalio-4-Plus.bin)** (app binary for slot `0x510000`)
-
-### Option 1: Flash via USB (`esptool`)
-Connect your Metalio E-Ink4 Plus via USB-C and flash the app binary to `0x510000` (replace `COM3` with your serial port, e.g. `/dev/ttyACM0` on Linux or `/dev/cu.usbmodem*` on macOS):
-
-```bash
-esptool.py --chip esp32s31 --port COM3 --baud 921600 write_flash 0x510000 releases/WitchHunt-2.53-Metalio-4-Plus.bin
-```
-
-### Option 2: SD Firmware Update (No PC)
-1. Copy `releases/WitchHunt-2.53-Metalio-4-Plus.bin` to the root of your microSD card.
-2. On the device, go to **Settings → System → SD Firmware Update** and select the `.bin` file.
-
-> **Note:** Flashing the app slot (`0x510000`) preserves your books, reading progress, fonts, and settings on the microSD card. Always keep a full flash backup before modifying partitions.
+The factory image installs the 7.5 MiB dual-OTA layout. For an app-only update, check that the target OTA slot is large enough for the firmware. Back up the device flash before changing the partition layout.
 
 ---
 
@@ -106,11 +93,16 @@ Requires [PlatformIO](https://platformio.org/):
 ```bash
 git clone https://github.com/trungtypo-png/witchhunt-reader.git
 cd witchhunt-reader
-git checkout metalio-s31
-pio run -e metalio_eink4_plus
+git checkout eFlower-1.1.0
+pio run -e metalio_eink4_plus_release
 ```
 
-The compiled app image will be generated at `.pio/build/metalio_eink4_plus/firmware.bin`.
+The compiled app image is generated at `.pio/build/metalio_eink4_plus_release/firmware.bin`.
+
+## Support eFlower / Ủng hộ eFlower
+
+[![Support on Ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/trungtypo)
+[![VietQR Donate](https://img.shields.io/badge/VietQR-Donate-005a3c?style=flat)](https://github.com/trungtypo-png/epub1t/blob/main/assets/vietqr.png)
 
 ---
 
@@ -118,4 +110,5 @@ The compiled app image will be generated at `.pio/build/metalio_eink4_plus/firmw
 
 - Based on [Witch(hunt) Reader](https://github.com/jpirnay/witchhunt-reader) by **jpirnay** and [CrossPoint Reader](https://github.com/crosspoint-reader/crosspoint-reader) by **Dave Allie** and contributors.
 - Parallel E-Ink driving powered by [EPDiy](https://github.com/vroland/epdiy) and [Free-Ink SDK](https://github.com/jpirnay/freeink-sdk).
+- Offline speech uses [vtts](lib/vtts/NOTICE) and speech speed control uses [Sonic](lib/sonic/README.md). Both libraries are licensed under Apache 2.0.
 - Licensed under the MIT License (see [LICENSE](LICENSE)).

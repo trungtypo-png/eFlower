@@ -631,4 +631,7 @@ class FreeInkDisplay {
 #endif
 };
 
+using PanelBusyCallback = void (*)(bool busy);
+void setPanelBusyCallback(PanelBusyCallback cb);
+
 }  // namespace freeink

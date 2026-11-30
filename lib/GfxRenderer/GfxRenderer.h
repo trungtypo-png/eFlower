@@ -826,6 +826,8 @@ class GfxRenderer {
   // Passthroughs for the absolute-plane pass; see HalDisplay for the contract.
   bool supportsAbsoluteGrayPlanes() const;
   bool beginAbsoluteGrayPass(HalDisplay::RefreshMode fallback = HalDisplay::HALF_REFRESH) const;
+  bool combinesGrayscaleBase() const;
+  bool beginCombinedGrayPass(HalDisplay::RefreshMode fallback = HalDisplay::HALF_REFRESH) const;
 
   // Text darkness control:
   //   0 = Normal, 1 = Dark, 2 = Extra Dark, 3 = Maximum.
@@ -1084,6 +1086,8 @@ class GfxRenderer {
     grayCapMsb_ = msbPlane;
   }
   void endGrayCapture() const { grayCapLsb_ = grayCapMsb_ = nullptr; }
+  void clearGrayCaptureRect(int x, int y, int width, int height) const;
+  void shadeHighlightRect(int x, int y, int width, int height) const;
   [[nodiscard]] bool grayCaptureActive() const { return grayCapLsb_ != nullptr && grayCapMsb_ != nullptr; }
   [[nodiscard]] uint8_t* grayCaptureLsb() const { return grayCapLsb_; }
   [[nodiscard]] uint8_t* grayCaptureMsb() const { return grayCapMsb_; }

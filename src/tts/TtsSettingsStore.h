@@ -26,7 +26,9 @@ class TtsSettingsStore {
   void setApiKey(const std::string& key) { apiKey = key; }
 
   const std::string& getVoice() const { return voice; }
-  void setVoice(const std::string& v) { voice = v.empty() ? "vi-VN-HoaiMyNeural" : v; }
+  void setVoice(const std::string& v) {
+    voice = (v.empty() || v == "vi-VN-HoaiMyNeural" || v == "vi-VN-NamMinhNeural") ? "vtts:vi-s" : v;
+  }
 
   int8_t getRatePercent() const { return ratePercent; }
   void setRatePercent(int8_t pct);
@@ -89,11 +91,11 @@ class TtsSettingsStore {
   void setOpenQuota(uint8_t used, uint8_t limit);
 
  private:
-  TtsSettingsStore() = default;
+  TtsSettingsStore();
 
   std::string serverUrl;
   std::string apiKey;
-  std::string voice = "vi-VN-HoaiMyNeural";
+  std::string voice = "vtts:vi-s";
   int8_t ratePercent = 0;
   uint16_t speedX100 = 100;
   uint8_t emotionLevel = 0;

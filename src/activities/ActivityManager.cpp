@@ -249,8 +249,9 @@ void ActivityManager::armGhostClearingRefresh() {
   const int frequency = SETTINGS.getRefreshFrequency();
   const bool cadenceDue = frequency > 0 && !currentActivity->isReaderActivity() &&
                           renderer.ghostClearingHalfWorthwhile(static_cast<uint8_t>(frequency - 1));
+  const bool skipOverlayFlash = skipNextTransitionHalf.exchange(false, std::memory_order_relaxed);
   const bool suppressDarkActivityFlash = BoardConfig::isMetalioEInk4Plus() && renderer.isOutputInverted();
-  if ((activityChanged && !suppressDarkActivityFlash) || cadenceDue) {
+  if ((activityChanged && !suppressDarkActivityFlash && !skipOverlayFlash) || cadenceDue) {
     renderer.setNextDisplayRefreshMode(HalDisplay::HALF_REFRESH);
   }
 }
@@ -284,7 +285,16 @@ void ActivityManager::loop() {
   // used to leave one activity cannot bleed into the next.  We consume events until
   // every button is released and no press/release edges remain.
   if (drainInput) {
-    if (mappedInput.wasAnyPressed() || mappedInput.wasAnyReleased() ||
+    int drainX = 0;
+    int drainY = 0;
+    const bool touchPending = mappedInput.isScreenTouchHeld(drainX, drainY) ||
+                              mappedInput.wasScreenTouchReleased() ||
+                              mappedInput.wasScreenTapped(drainX, drainY) ||
+                              mappedInput.wasSwipe() != MappedInputManager::SwipeDir::None;
+    if (touchPending) {
+      mappedInput.flushTouchEvents();
+    }
+    if (touchPending || mappedInput.wasAnyPressed() || mappedInput.wasAnyReleased() ||
         mappedInput.isPressed(MappedInputManager::Button::Back) ||
         mappedInput.isPressed(MappedInputManager::Button::Confirm) ||
         mappedInput.isPressed(MappedInputManager::Button::Left) ||
@@ -300,32 +310,38 @@ void ActivityManager::loop() {
   }
 
   if (!drainInput && currentActivity) {
-#if FREEINK_DEVICE_METALIO_EINK4_PLUS
-    // A swipe inward from the left edge backs out of menus, even above an open book.
-    // Leave Home's carousel and on-page reading gestures to their own screens.
-    if (!currentActivity->takesReaderControls() && currentActivity->getName() != "Home" &&
-        mappedInput.wasLeftEdgeRightSwipe()) {
-      mappedInput.suppressTouchContact();
-      mappedInput.injectRawPress(mappedInput.rawIndex(MappedInputManager::Button::Back));
-    }
-#endif
-    if (mappedInput.wasAnyPressed() || mappedInput.wasAnyReleased()) {
-      currentActivity->listTapActivation.reset();
-    }
-    // Note: do not hold a lock here, the loop() method must be responsible for acquire one if needed
-    currentActivity->loop();
-    // Swipe before tap: a swipe ends in a release like a tap does, and the SDK reports both for
-    // the same contact when the travel sits near the threshold. Resolving the swipe first (it
-    // suppresses the contact when it claims one) stops a marginal drag from BOTH moving the
-    // selection and paging the list. Same ordering, and the same reason, as GestureEventManager.
 #if CP_TOUCH_UI
-    // Before the list dispatchers: a top-edge pull is an edge gesture, and a list occupying
-    // the whole screen would otherwise read it as a page-down first.
-    dispatchLightPanelGesture();
-    dispatchListSwipe();
-    dispatchListTap();
-    dispatchHintStripTap();
+    // Before the activity loop and edge gestures: a top-edge pull opens the light drawer
+    // directly so the underlying reader/list never treats that swipe as a page turn.
+    if (dispatchLightPanelGesture()) {
+      // Panel opened; skip underlying activity loop this tick.
+    } else
 #endif
+    {
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+      // A swipe inward from the left edge backs out of menus, even above an open book.
+      // Leave Home's carousel and on-page reading gestures to their own screens.
+      if (!currentActivity->takesReaderControls() && currentActivity->getName() != "Home" &&
+          mappedInput.wasLeftEdgeRightSwipe()) {
+        mappedInput.suppressTouchContact();
+        mappedInput.injectRawPress(mappedInput.rawIndex(MappedInputManager::Button::Back));
+      }
+#endif
+      if (mappedInput.wasAnyPressed() || mappedInput.wasAnyReleased()) {
+        currentActivity->listTapActivation.reset();
+      }
+      // Note: do not hold a lock here, the loop() method must be responsible for acquire one if needed
+      currentActivity->loop();
+      // Swipe before tap: a swipe ends in a release like a tap does, and the SDK reports both for
+      // the same contact when the travel sits near the threshold. Resolving the swipe first (it
+      // suppresses the contact when it claims one) stops a marginal drag from BOTH moving the
+      // selection and paging the list. Same ordering, and the same reason, as GestureEventManager.
+#if CP_TOUCH_UI
+      dispatchListSwipe();
+      dispatchListTap();
+      dispatchHintStripTap();
+#endif
+    }
   }
 
   if (SETTINGS.useClock && HalClock::isSynced()) {
@@ -360,6 +376,7 @@ void ActivityManager::loop() {
       }
 
       const bool exitingReader = currentActivity->isReaderActivity();
+      const bool exitingOverlay = currentActivity->suppressesBusyIndicator();
       ActivityResult pendingResult = std::move(currentActivity->result);
 
       // Destroy the current activity
@@ -388,6 +405,7 @@ void ActivityManager::loop() {
         stackActivities.pop_back();
         refreshWifiActivityFlag();
         noteActivityChanged();
+        skipNextTransitionHalf.store(exitingOverlay, std::memory_order_relaxed);
         if (exitingReader && !currentActivity->isReaderActivity()) {
           unloadSdFontIfLoaded();
         }
@@ -404,10 +422,12 @@ void ActivityManager::loop() {
           handler(pendingResult);
         }
 
-        // Arm input drain so the button that triggered the pop doesn't bleed into the
+        // Arm input drain so the button/touch that triggered the pop doesn't bleed into the
         // restored activity (or into a new activity the handler just pushed).
         drainInput = true;
         buttonEvents.drain();
+        mappedInput.suppressTouchContact();
+        mappedInput.flushTouchEvents();
 
         // Request an update to ensure the popped activity gets re-rendered
         if (pendingAction == PendingAction::None) {
@@ -463,11 +483,15 @@ void ActivityManager::loop() {
       // option rows only the names, and a screen that shows the families reads the list again. Read late, it splits the
       // largest block while it is held: on the X3 Home had a 20,468 B one after the font picker, against 61,428 B
       // (2026-11-16). Nothing holds a family of it across this, and nothing draws.
+      const bool isPush = (pendingAction == PendingAction::Push);
       sdFontSystem.releaseFamilyList();
       pendingAction = PendingAction::None;
       currentActivity = std::move(pendingActivity);
       refreshWifiActivityFlag();
       noteActivityChanged();
+      skipNextTransitionHalf.store(
+          isPush && currentActivity && currentActivity->suppressesBusyIndicator(),
+          std::memory_order_relaxed);
       syncBookFonts();
 
       lock.unlock();  // onEnter may acquire its own lock
@@ -477,6 +501,8 @@ void ActivityManager::loop() {
       // into the new activity.
       drainInput = true;
       buttonEvents.drain();
+      mappedInput.suppressTouchContact();
+      mappedInput.flushTouchEvents();
 
       // onEnter may request another pending action, we will handle it in the next loop iteration
       continue;
@@ -904,12 +930,16 @@ bool ActivityManager::handleForcedRefresh(const HalDisplay::RefreshMode mode) {
 
 #if CP_TOUCH_UI
 
-void ActivityManager::dispatchLightPanelGesture() {
-  if (!mappedInput.hasTouch()) return;
+bool ActivityManager::dispatchLightPanelGesture() {
+  if (!mappedInput.hasTouch()) return false;
   // Inert on an unlit board: wasLightPanelGesture() already answers false there, because
   // the top edge is the reader menu on those and the two must not compete.
-  if (!mappedInput.wasLightPanelGesture()) return;
+  if (!mappedInput.wasLightPanelGesture()) return false;
+  if (currentActivity == nullptr) return false;
+  const std::string& name = currentActivity->getName();
+  if (name == "FrontlightPanel" || name == "KeyboardEntry") return false;
   openLightPanel();
+  return true;
 }
 
 void ActivityManager::openLightPanel() {

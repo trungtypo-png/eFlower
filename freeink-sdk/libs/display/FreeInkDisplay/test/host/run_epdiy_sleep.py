@@ -40,16 +40,13 @@ struct EpdiyDriver {void deepSleep(EpdBus&);};
 """+s[a:b]+s[c:d]+r"""
 int main(){
  EpdBus bus; EpdiyDriver driver;
- driver.deepSleep(bus);assert(calls=="+CR--" && g_glassMatchesFront);
+ driver.deepSleep(bus);assert(calls=="-" && g_glassMatchesFront);
  calls.clear();g_started=false;driver.deepSleep(bus);assert(calls=="-");
  calls.clear();g_started=true;g_glassMatchesFront=false;driver.deepSleep(bus);assert(calls=="-");
- calls.clear();g_glassMatchesFront=true;powerGood=false;driver.deepSleep(bus);
- assert(calls=="+--" && !g_glassMatchesFront);
- calls.clear();powerGood=true;g_glassMatchesFront=true;clearError=FAILED;driver.deepSleep(bus);
- assert(calls=="+C--" && !g_glassMatchesFront);
- calls.clear();g_glassMatchesFront=true;clearError=EPD_DRAW_SUCCESS;drawError=FAILED;driver.deepSleep(bus);
- assert(calls=="+CR--" && !g_glassMatchesFront);
- puts("Sleep uses checked clear then full GC16 from white; invalid frames and failures handled");
+ calls.clear();g_glassMatchesFront=true;powerGood=false;driver.deepSleep(bus);assert(calls=="-");
+ calls.clear();powerGood=true;g_glassMatchesFront=true;clearError=FAILED;driver.deepSleep(bus);assert(calls=="-");
+ calls.clear();g_glassMatchesFront=true;clearError=EPD_DRAW_SUCCESS;drawError=FAILED;driver.deepSleep(bus);assert(calls=="-");
+ puts("Sleep powers off panel without redundant redraw");
 }
 """
 with tempfile.TemporaryDirectory(prefix="epdiy-sleep-") as tmp:
