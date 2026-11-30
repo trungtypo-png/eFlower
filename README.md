@@ -1,8 +1,26 @@
-<p align="center"><img src="docs/images/logo.png" width="160" alt="WitchHunt for Metalio 4 Plus logo"></p>
+<p align="center"><img src="docs/images/eflower/eflower-logo.png" width="160" alt="eFlower logo"></p>
 
 # eFlower for Metalio E-Ink4 Plus
 
-Custom e-reader firmware built specifically for the **Metalio E-Ink4 Plus**, based on [Witch(hunt) Reader](https://github.com/jpirnay/witchhunt-reader) and [crosspoint-reader](https://github.com/crosspoint-reader/crosspoint-reader). Reads EPUB, TXT, Markdown, and XTC books with full CSS layout, OpenType shaping, RTL, and vertical CJK support.
+eFlower is custom e-reader firmware for the **Metalio E-Ink4 Plus** with **on-device text-to-speech for EPUBs**. It is based on [Witch(hunt) Reader](https://github.com/jpirnay/witchhunt-reader) and [CrossPoint Reader](https://github.com/crosspoint-reader/crosspoint-reader), and supports EPUB, TXT, Markdown, and XTC with CSS layout, OpenType shaping, RTL, and vertical CJK text.
+
+## Read Aloud (TTS)
+
+- **Offline voices.** eFlower 1.1.0 offers six vtts voices for Vietnamese, English, and mixed Vietnamese–English text. Download a voice over Wi-Fi once to the microSD card, then listen without Wi-Fi or an account.
+- **Playback controls.** Use Sonic to change the reading speed while preserving pitch. Listen through the built-in speaker or a paired Bluetooth audio device.
+- **Start listening.** In **Settings → Listen → Voice**, choose and download an offline voice. Open an EPUB, tap the center of the page, then select **Listen → Start reading**.
+
+## Screenshots
+
+Device screenshots from eFlower 1.0.0. The voice picker changed in 1.1.0 to add downloadable offline voices.
+
+| Read Aloud | Listen settings |
+| :---: | :---: |
+| <img src="docs/images/eflower/reader-tts.png" width="240" alt="EPUB reader with the Listen panel and reading speed controls"> | <img src="docs/images/eflower/listen-settings.png" width="240" alt="Listen settings with voice, reading speed, and audio output options"> |
+
+| Flower Home | Library |
+| :---: | :---: |
+| <img src="docs/images/eflower/home.png" width="240" alt="Flower Home with the current book, reading stats, and recent books"> | <img src="docs/images/eflower/library.png" width="240" alt="eFlower Library in cover grid mode"> |
 
 ---
 
