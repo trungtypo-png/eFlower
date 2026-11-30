@@ -80,7 +80,7 @@ All gestures and physical buttons can be customized in **Settings → Controls**
 
 ## Download & Flash Firmware
 
-Download the factory image, OTA app image, or ZIP bundle from [eFlower 1.1.0 on GitHub Releases](https://github.com/trungtypo-png/witchhunt-reader/releases/tag/eFlower-1.1.0). Use the [eFlower Web Flasher and installation guide](https://trungtypo.com/blog/eflower-metalio-4-plus/) to choose the update mode for your device.
+Download the factory image, OTA app image, or ZIP bundle from [eFlower 1.1.0 on GitHub Releases](https://github.com/trungtypo-png/eFlower/releases/tag/eFlower-1.1.0). Use the [eFlower Web Flasher and installation guide](https://trungtypo.com/blog/eflower-metalio-4-plus/) to choose the update mode for your device.
 
 The factory image installs the 7.5 MiB dual-OTA layout. For an app-only update, check that the target OTA slot is large enough for the firmware. Back up the device flash before changing the partition layout.
 
@@ -91,8 +91,8 @@ The factory image installs the 7.5 MiB dual-OTA layout. For an app-only update, 
 Requires [PlatformIO](https://platformio.org/):
 
 ```bash
-git clone https://github.com/trungtypo-png/witchhunt-reader.git
-cd witchhunt-reader
+git clone https://github.com/trungtypo-png/eFlower.git
+cd eFlower
 git checkout eFlower-1.1.0
 pio run -e metalio_eink4_plus_release
 ```
